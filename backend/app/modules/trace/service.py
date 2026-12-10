@@ -92,6 +92,9 @@ def trace_items(items, embeddings=None) -> dict:
     ev = {m.item_index: numbers.evidence(items[m.item_index].stem, m.qid) for m in matched}
     hyps = attribute.attribute(matched, ev)
     verdict, confidence = _verdict(n, len(matched), hyps)
+    if verdict == "FABRICATED":  # P(source) = P(leak is real) x P(source | real)
+        for h in hyps:
+            h["confidence"] *= 1 - confidence
     lines, unexplained = _evidence(n, matched, hyps, ev, verdict)
     hint, seat_line = _seat(verdict, hyps, items, matched)
     if seat_line:
