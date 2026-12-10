@@ -24,10 +24,10 @@ def _orders(centre_id: int):
         return None, "Seat analysis needs the time server."
     try:
         return printing.seat_orders(centre_id, settings.get("SEATS_PER_CENTRE")), None
-    except SecurityViolation as exc:
+    except SecurityViolation as exc:  # seat analysis is auxiliary: it must never break a trace
         if exc.code.value == "TOO_EARLY":
             return None, "Seat analysis is available after exam time."
-        raise
+        return None, f"Seat analysis is not available ({exc.code.value})."
     except TimeServerUnavailable:
         _time_server_down_until = time.monotonic() + 60
         return None, "Seat analysis needs the time server."

@@ -57,6 +57,8 @@ def verify_manifest(centre_id: int) -> None:
 def forensic_key(centre_id: int, exam_id: str = config.EXAM_ID) -> bytes:
     """K_c for a post-exam investigation: needs sk_T (TOO_EARLY before T), 3 trustees' shares and the escrowed D_c."""
     exam = registry.get_exam(exam_id)
+    if centre_id not in exam["centre_ids"]:
+        raise KeyError(f"centre {centre_id} is not provisioned for {exam_id}")  # its keystore entry may be stale
     sk_t = timeclient.fetch_secret(exam_id, exam["T"])
     store = keystore.load("centre", centre_id)
     ex, d_c = store["exams"][exam_id], store["device"]["d"]
