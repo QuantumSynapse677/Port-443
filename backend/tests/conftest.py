@@ -11,6 +11,7 @@ _TMP = tempfile.mkdtemp(prefix="ghostpaper-test-")
 os.environ.setdefault("GHOST_DATA_DIR", os.path.join(_TMP, "data"))
 os.environ.setdefault("GHOST_KEYSTORE_DIR", os.path.join(_TMP, "keystore"))
 os.environ.setdefault("DEMO_MODE", "true")
+os.environ.setdefault("GHOST_TIMESERVER_URL", "inprocess")
 
 import pytest  # noqa: E402
 

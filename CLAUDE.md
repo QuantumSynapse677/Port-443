@@ -140,6 +140,18 @@ Release bundle — identical for online and offline centres, 158 bytes, big-endi
 | Ed25519 signature by the release service over all bytes above | 64 |
 | **Total** | **158** (limit 200) |
 
+Implementation details (M3):
+- Manifest message = sha256(paper_nonce || paper_ct) || f'|{exam_id}|{c}|{paper_id}' (UTF-8), signed with keystore system/manifest.
+- exam_no = int.from_bytes(sha256(exam_id)[:4], 'big'). Body is struct '>BIHI' + 3 x '>B16s' + sk_T (94 bytes); bundle = body + 64-byte signature
+  by keystore system/release (`offline.payload.encode/decode`; decode raises PAYLOAD_TOO_LARGE above 200 bytes and BAD_SIGNATURE if malformed).
+- Time key: sk_T = hkdf(master, f'timekey|{exam_id}|{T}') on the time server; T is normalised to 'YYYY-MM-DDTHH:MM:SSZ'.
+  KEK for TK_c = hkdf(X25519(eph_priv, pk_T), f'time|{exam_id}|{c}'), aad f'time|{exam_id}|{c}'. Paper aad f'{exam_id}|{c}|{paper_id}'.
+- Keystore layout is per exam: centre/<c> = {device: {d, dev_priv, dev_pub, release_pub}, exams: {exam_id: {T, paper_id, paper_nonce,
+  paper_ct, eph_pub, time_nonce, time_ct, pk_T, last_counter}}}; after opening the entry also keeps k_c and opened_at (the centre's
+  own store; the exam has started). trustee/<j> = {priv, pub, exams: {exam_id: {T, wrapped: {centre: w_cj}}}}. Approved shares pool:
+  system/pool_<exam_id>. Counters of non-main exams: system/counters_<exam_id> (the main exam uses release_counters).
+- Challenge message = b'challenge|' + exam_id + b'|' + str(c) + b'|' + nonce, signed by the centre device key (nonce 32 bytes, 120 s, single use).
+
 Centre device checks, in order: signature (BAD_SIGNATURE), exam and centre match (WRONG_TARGET),
 counter greater than last seen (REPLAY), sk_T matches the pk_T stored on the device (BAD_CREDENTIAL),
 then opens TK_c, unwraps shares with D_c, combines S_c, derives K_c, decrypts (DECRYPT_FAILED on failure).
@@ -224,11 +236,24 @@ Forensic index (which questions are in which paper, and the centre-to-paper map)
   j = int(hmac256(key, f'assign|{i}')[:8]) % (i + 1); centre c gets perm[c - 1]. Same seed and bank -> identical papers and assignment.
   Variants: combos exclude the defaults, ordered by hmac256(variant_key, f'{qid}|{combo json}'), centres by hmac256(variant_key, f'{qid}|{c}').
 - `bank.service.reload_bank()` — `load_bank()` after dropping the cache (sees direct database changes).
-- `vault.service` — `provision(T_iso) -> dict`, `release_status() -> dict`, `verify_manifest(centre_id) -> None` (raises MANIFEST_MISMATCH),
-  `forensic_key(centre_id) -> bytes` (K_c, only after T, for post-exam forensics)
-- `vault.trustee_device.TrusteeDevice(j).approve(exam_id) -> dict`
-- `vault.release_service` — `submit_approval(payload: dict, signature: bytes)`, `build_bundle(centre_id) -> bytes`
-- `vault.centre_device.CentreDevice(c)` — `answer_challenge(nonce) -> bytes`, `open_bundle(bundle: bytes) -> dict` (paper)
+- `vault.service` — `provision(T_iso, exam_id=EXAM_ID, centre_ids=None) -> {exam_id, T, sealed, pk_T_b64, seconds}` (409 before papers exist),
+  `ensure_provisioned(minutes_from_now=5)` (other modules' tests), `release_status(exam_id) -> {exam_id, T, now, seconds_to_T, approvals,
+  threshold, approved_trustees, time_key_available, sealed, released, opened, online_total, offline_total}`,
+  `verify_manifest(centre_id) -> None` (raises MANIFEST_MISMATCH), `forensic_key(centre_id, exam_id=EXAM_ID) -> K_c` (TOO_EARLY before T;
+  uses trustees 1-3 and the escrowed D_c; changes no counters), `seat_key(centre_id) -> hkdf(K_c, 'seat-shuffle')`,
+  `list_trustees()`, `dashboard_centres()`
+- `vault.centres` — `ensure_centres()` (500 centres, 100 offline, 30 cities), `ensure_trustees()`, `system_keypair(name) -> {priv, pub}`
+- `vault.timeclient` — `fetch_pubkey(exam_id, T) -> bytes`, `fetch_secret(exam_id, T) -> bytes` (TOO_EARLY / BAD_CREDENTIAL),
+  `server_now() -> datetime`; pins the time server key in system/timeserver_pin (BAD_SIGNATURE on mismatch);
+  `TimeServerUnavailable` -> HTTP 503. `GHOST_TIMESERVER_URL=inprocess` runs the time server inside the process (tests).
+- `vault.trustee_device.TrusteeDevice(j).approve(exam_id) -> {payload, signature, shares}` (payload: action, exam_id, trustee_id, T,
+  nonce, issued_at, shares_digest = sha256(canonical_json(shares)))
+- `vault.release_service` — `submit_approval(payload, signature, shares=None) -> {accepted, approvals}` (checks: UNKNOWN_TRUSTEE,
+  BAD_SIGNATURE, STALE_APPROVAL (exam/T, age), NONCE_REUSED, BAD_SIGNATURE (shares digest)), `approvals(exam_id) -> [trustee ids]`,
+  `build_bundle(centre_id, exam_id=EXAM_ID) -> bytes` (INSUFFICIENT_APPROVALS, TOO_EARLY), `issue_challenge(c, exam_id) -> (nonce, expires_at)`,
+  `check_challenge(c, nonce, signature, exam_id)` (BAD_CREDENTIAL)
+- `vault.centre_device.CentreDevice(c, exam_id=EXAM_ID)` — `create(c, release_pub)`, `answer_challenge(nonce) -> bytes`,
+  `open_bundle(bundle) -> dict` (BAD_SIGNATURE, WRONG_TARGET, REPLAY, BAD_CREDENTIAL, DECRYPT_FAILED, in that order), `read_paper() -> dict`
 - `offline.payload` — `encode(fields) -> bytes`, `decode(b: bytes) -> dict`
 - `offline.service` — `dispatch_sms() -> dict`, `inbox(centre_id) -> list`
 - `ledger.service` — `commit() -> dict`, `proof(centre_id) -> dict`, `verify(proof_obj) -> bool`
@@ -277,17 +302,23 @@ M2 papers
 - `POST /api/papers/reproduce` `{"seed_hex"}` → `{"seed_commitment_ok", "matches"}`
 
 M3 vault and release
-- `POST /api/vault/provision` `{"exam_time_iso"}` → `{"sealed": 500, "T"}`
-- `GET /api/release/status` → `{"exam_id","T","now","approvals","threshold","time_key_available","released","opened"}`
-- `POST /api/trustees/{j}/approve` → `{"accepted": true, "approvals": int}` (simulated trustee device signs)
-- `POST /api/trustees/approve-raw` `{"payload": {...}, "signature_b64"}` → same (used by the attack console)
-- `GET /api/centres/{c}/challenge` → `{"nonce_b64"}`
-- `POST /api/centres/{c}/fetch` `{"nonce_b64", "signature_b64"}` → `{"bundle_b64", "bytes"}`
-- `POST /api/centres/{c}/open` `{"bundle_b64"}` → `{"paper": {...}}`
+- `POST /api/vault/provision` `{"exam_time_iso"}` or `{"minutes_from_now"}` (DEMO_MODE) → `{"exam_id", "T", "sealed", "pk_T_b64", "seconds"}`
+- `GET /api/release/status` → release_status()
+- `GET /api/trustees` → `[{"id","name","pub_b64","approved"}]`
+- `POST /api/trustees/{j}/approve` → `{"accepted": true, "approvals": int}` (the simulated trustee device signs)
+- `POST /api/trustees/approve-raw` `{"payload": {...}, "signature_b64", "shares"?}` → same (used by the attack console)
+- `GET /api/centres/{c}/challenge` → `{"nonce_b64", "expires_at"}`
+- `POST /api/centres/{c}/fetch` `{"nonce_b64", "signature_b64"}` → `{"bundle_b64", "bytes", "counter"}`
+- `POST /api/centres/{c}/open` `{"bundle_b64"}` → `{"paper_id", "n_questions", "opened_at", "paper"?}` (paper only in DEMO_MODE)
+- `POST /api/centres/{c}/release-and-open` (DEMO_MODE) → same shape as open
 - `GET /api/dashboard/centres` → `[{"id","name","lat","lon","online","status"}]`
-- Time server (port 8001): `GET /time/now`, `GET /time/pubkey?exam_id=&T=` → `{"pk_b64","sig_b64"}` (any time),
-  `GET /time/key?exam_id=&T=` → 403 TOO_EARLY before T, else `{"sk_b64","sig_b64"}`,
-  `POST /time/admin/schedule` `{"exam_id","T"}` (DEMO_MODE only). Responses are signed with the time server's Ed25519 key.
+- `GET /api/vault/manifest/{c}` → `{"manifest_ok": true}` or 403 MANIFEST_MISMATCH
+- Time server not running → HTTP 503 with the start command. Missing preconditions → 409.
+- Time server (port 8001): `GET /time/identity` → `{"pub_b64"}`; `GET /time/now` → `{"type":"now","now","sig_b64"}`;
+  `GET /time/pubkey?exam_id=&T=` → `{"type":"pubkey","exam_id","T","pk_b64","sig_b64"}` (any time);
+  `GET /time/key?exam_id=&T=` → 403 TOO_EARLY `{"blocked","code","reason","detail": {"T","now"}}` before T, else
+  `{"type":"key","exam_id","T","sk_b64","sig_b64"}`; `POST /time/admin/schedule` `{"exam_id","T"}` (DEMO_MODE only, display only);
+  `GET /time/schedule` → `[{"exam_id","T","seconds_to_T"}]`. Signatures are Ed25519 over canonical_json of the other fields.
 
 M4 offline and ledger
 - `POST /api/offline/dispatch` → `{"sent": 100, "max_bytes": 158}`
