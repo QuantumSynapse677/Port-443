@@ -269,8 +269,16 @@ Forensic index (which questions are in which paper, and the centre-to-paper map)
   Failures raise LEDGER_MISMATCH. Leaf = canonical_json({exam_id, centre_id, paper_id, salt}); root signed over
   b'ledger|' + exam_id + b'|' + root with keystore system/ledger; root published in data/ledger_root.json and copied into every
   trustee keystore under `ledger_roots: {exam_id: root_hex}`.
-- `printing.service` — `verify_before_print(centre_id) -> dict`, `make_copies(centre_id, seats) -> list[str]`,
-  `seat_order(centre_id, seat_no) -> list[str]`, `render_pdf(copy_id) -> bytes`, `verify_qr(qr: str) -> dict`, `sign_receipt(printer_id, copy_ids) -> dict`
+- `printing.service` — `verify_before_print(centre_id) -> {centre_id, paper_id, manifest_ok, ledger_ok, esign_ok, questions_checked}`
+  (TOO_EARLY if not opened, MANIFEST_MISMATCH, LEDGER_MISMATCH, BAD_SIGNATURE if any printed question differs from the setter-signed
+  one; audited as 'print-station'), `make_copies(centre_id, seats) -> [copy_id]` (verifies first; idempotent; copy_id f'{c:03d}-{seat:03d}'),
+  `list_copies(c)`, `seat_layout(c, seat) -> [{qid, option_order}]`, `seat_order(c, seat) -> [qid]`, `seat_orders(c, n_seats)` (one key
+  derivation; used by the tracer), `render_pdf(copy_id) -> bytes` (never stored), `qr_png(copy_id, page) -> bytes`,
+  `verify_qr(qr, scanned_at_seat=None) -> {status, copy_id, centre_id, seat_no, page, reason}` (never raises; audits violations),
+  `sign_receipt(printer_id, copy_ids) -> {receipt_id, signature_b64, printed_at, printer_pub_b64}`, `verify_receipt(receipt_id) -> bool`.
+  Seat shuffle: Fisher-Yates with j = int(hmac256(seat_key, f'{label}|{i}')[:8]) % (i + 1); labels f'seat|{seat}' and f'opt|{seat}|{qid}'.
+  Page QR: version u8 | exam_no u32 | centre u16 | seat u16 | page u8 | sha256(page text)[:16] | Ed25519 signature by the centre device
+  key (90 bytes, 120 base64url characters). Printer keys: keystore printer/<printer_id>.
 - `trace.service` — `trace_text(text) -> TraceResult dict`, `trace_items(items, embeddings=None) -> TraceResult dict` (items from
   `trace.parse.parse(text)`; pass precomputed item embeddings to batch many leaks), `trace_image(image_bytes) -> {ocr_text, result}`
   (ValueError for files over 10 MB or not PNG/JPEG). Every call is audited without the leak text.
@@ -282,7 +290,9 @@ Forensic index (which questions are in which paper, and the centre-to-paper map)
   NUMERIC_KAPPA, COMPLEXITY_PENALTY, TOP_SINGLE/PAIR/TRIPLE, FABRICATED_MATCH_FRACTION, MIN_CONFIDENCE, SEAT_TAU_MIN/GAP,
   SEATS_PER_CENTRE, MIX_MIN_SHARE (0.25; each paper of a mixture must explain this share alone); GHOST_TRACE_EMBEDDINGS auto/on/off;
   GHOST_INVESTIGATOR_TOKEN (default demo-investigator). Calibrate: `python -m app.modules.trace.calibrate --n 400 --seed 3`.
-- `benchmark.service` — `run(n=1000, seed=7) -> dict` (writes `data/benchmark_results.json`)
+- `benchmark.service` — `start(n=1000, seed=7) -> {job_id, status}` (background thread, one job at a time), `status()`, `results()`,
+  `run(n, seed)` (synchronous; writes `data/benchmark_results.json`); `benchmark.leakgen.generate_suite(n, seed)`; `benchmark.metrics.*`.
+  CLI: `python -m app.modules.benchmark.service --n 1000 --seed 7`
 - `attacks.service` — `list_attacks() -> list`, `run_attack(attack_id) -> dict` (AttackResult)
 
 ## 9. API contracts (all JSON, prefix /api)
@@ -355,11 +365,14 @@ M4 offline and ledger
 - `GET /api/ledger/verify-all` → `{"valid","checked","bad"}`
 
 M5 printing and QR
-- `GET /api/print/{c}/verify` → `{"manifest_ok","ledger_ok","esign_ok","questions_checked"}`
+- `GET /api/print/{c}/verify` → verify_before_print()
 - `POST /api/print/{c}/copies` `{"seats": 30}` → `{"copy_ids": [...]}`
-- `GET /api/print/copy/{copy_id}.pdf` → PDF bytes
-- `POST /api/print/receipt` `{"printer_id","copy_ids"}` → `{"receipt_id","signature"}`
-- `POST /api/scan/verify` `{"qr"}` → `{"status": "GENUINE"|"TAMPERED"|"UNKNOWN"|"DUPLICATE", "copy_id","centre_id","seat_no","page"}`
+- `GET /api/print/{c}/copies` → `[{"copy_id","seat_no"}]`
+- `GET /api/print/copy/{copy_id}.pdf` → application/pdf (inline)
+- `GET /api/print/copy/{copy_id}/qr/{page}.png` → image/png
+- `POST /api/print/receipt` `{"printer_id","copy_ids"}` → `{"receipt_id","signature_b64","printed_at","printer_pub_b64"}`
+- `GET /api/print/receipt/{receipt_id}/verify` → `{"valid"}`
+- `POST /api/scan/verify` `{"qr", "scanned_at_seat"?}` → `{"status": "GENUINE"|"TAMPERED"|"UNKNOWN"|"DUPLICATE", "copy_id","centre_id","seat_no","page","reason"}`
 
 M6 trace (every call needs the header `X-Investigator-Token`, else 403 BAD_CREDENTIAL)
 - `POST /api/trace/text` `{"text"}` → TraceResult
@@ -367,8 +380,9 @@ M6 trace (every call needs the header `X-Investigator-Token`, else 403 BAD_CREDE
 - `POST /api/trace/sample` `{"kind", "seed"?}` (DEMO_MODE) → `{"text", "truth"}` (make_leak with edit 0.05, decoy 0.10)
 
 M7 benchmark
-- `POST /api/benchmark/run` `{"n": 1000, "seed": 7}` → metrics
-- `GET /api/benchmark/results` → metrics
+- `POST /api/benchmark/run` `{"n": 1000, "seed": 7}` → `{"job_id", "status": "running"}` (background; 409 while one is running)
+- `GET /api/benchmark/status` → `{"status": "idle"|"running"|"done"|"failed", "done", "total", "started_at", "error"?}`
+- `GET /api/benchmark/results` → the results JSON, or 404
 
 M8 attacks
 - `GET /api/attacks` → `[{"id","title","description","expected_code"}]`
