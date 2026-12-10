@@ -1,88 +1,64 @@
-# GhostLock
+# Ghost Paper
 
 **Team Port 443 · VertechX 14.0 24-hour hackathon · Problem statement: Ghost Paper**
-*Secure, resilient and traceable examination ecosystem for fair assessment, controlled information disclosure and intelligent leak attribution.*
 
-Every exam centre gets its own paper: different questions, same difficulty. The paper stays encrypted until three things agree:
+Every exam centre gets its own equally fair paper. Each paper stays locked until exam time, even if every trustee colludes, and offline centres unlock with a 158-byte signed SMS. Every question carries the setter's eSign, so a print station can prove where it came from. If a paper leaks, the tracer names the likely centre, seat or setter, and says how confident it is.
 
-- **People:** at least 3 of the 5 trustees approve.
-- **Place:** the centre's own key, unlocked by two officials.
-- **Time:** the release time has been reached.
+The full spec, numbers and contracts are in [CLAUDE.md](CLAUDE.md). Read it before writing code.
 
-Centres that are offline at release time open their paper with a 112-byte release code. It fits in one SMS or a small QR code (the limit is 200 bytes). Every assignment is committed to a tamper-evident ledger before the exam. If anything leaks, **LeakLens** traces it to a centre, a booklet or the setter who wrote the questions, and says how confident it is.
+## Status
 
-Full design: [docs/BLUEPRINT.md](docs/BLUEPRINT.md). Shared file formats: [docs/schemas.md](docs/schemas.md).
-
-## Team
-
-| Role | Owns | Member |
-|---|---|---|
-| P1 | `forge/`: question bank, paper generation, fairness metrics, booklet fingerprints | |
-| P2 | `vault/`: encryption, 3-of-5 release, centre keys, offline code; Trustee and Centre pages | |
-| P3 | `leaklens/`: leak attribution, simulator; Leak Lab page | |
-| P4 (lead) | `ledger/`, the `app/` shell, integration, slides | |
+| Module | What | Owner | Status |
+|---|---|---|---|
+| M0 | Core foundation: config, crypto, Merkle, keystore, audit log, DB, API shell | Person A | Done |
+| M1 | Question bank + setter eSign | Person B | To do |
+| M2 | Paper generation, fairness, numerical fingerprints | Person B | To do |
+| M3 | Vault, trustees, time lock, time server | Person A | To do |
+| M4 | Offline SMS release + assignment ledger | Person A | To do |
+| M5 | Print station, seat copies, QR | Person B | To do |
+| M6 | Leak tracer + OCR | Person C | To do |
+| M7 | Accuracy benchmark | Person C | To do |
+| M8 | Attack console | Person D | To do |
+| M9 | React frontend | Person D | To do |
+| M10 | Integration + demo | Everyone | To do |
 
 ## Setup (Windows PowerShell)
 
-Use Python 3.13 so everyone runs the same version (brand-new Python releases sometimes lack prebuilt wheels for libraries like these).
-
 ```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+cd backend
+py -3.12 -m venv venv
+venv\Scripts\activate
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
 ```
-
-Then either activate the environment with `.\.venv\Scripts\Activate.ps1`, or use `.\.venv\Scripts\python.exe` wherever the commands below say `python`. Run everything from the repo root.
 
 ## Run
 
 ```powershell
-python -m streamlit run app/Home.py
+# from backend/, with the venv active
+uvicorn app.main:app --reload --port 8000
 ```
 
-Golden path, from question bank to leak report. Each step works once its module is implemented:
-
-```powershell
-python -m forge.bank --source medmcqa
-python -m forge.assemble --centres 500 --variants 2
-python -m ledger.commit
-python -m vault.package
-python -m vault.release --trustees 1,3,4 --centre 237 --offline
-python -m vault.centre --package data/packages/237-0.glk --code <code from the previous step>
-python -m leaklens.attribute --leak samples/telegram_leak.txt
-python -m leaklens.simulate --n 1000
-python -m ledger.verify
-```
+Open http://localhost:8000/docs for the API, and http://localhost:8000/api/health to see which modules are loaded.
 
 ## Tests
 
 ```powershell
-python -m pytest
+# from backend/
+pytest
 ```
 
-Each test file is its module's contract. Tests fail until that module is implemented, so make yours pass.
+## How we work
 
-## Layout
-
-| Folder | Contents |
-|---|---|
-| `common/` | `config.py` (fixed conditions and design numbers), `schemas.py` (shared data shapes) |
-| `forge/` | `bank.py`, `assemble.py`, `metrics.py`, `fingerprint.py` |
-| `vault/` | `shamir.py`, `keys.py`, `package.py`, `payload.py`, `release.py`, `centre.py` |
-| `ledger/` | `merkle.py`, `log.py`, `commit.py`, `verify.py`, `anchor.py` |
-| `leaklens/` | `extract.py`, `match.py`, `attribute.py`, `simulate.py`, `report.py` |
-| `app/` | Streamlit: `Home.py` and the HQ, Trustee, Centre, Leak Lab and Verify pages |
-| `tests/` | one contract test file per module |
-| `docs/` | `BLUEPRINT.md`, `schemas.md` |
-| `data/` | generated files, git-ignored |
-| `samples/` | demo leak texts (add them as you go) |
+- One branch per module (`feat/m1-bank`, `feat/m3-vault`, ...). Merge into `main` only when that module's tests pass.
+- One Claude Code session per module: `/clear`, paste the module prompt, review the plan, then approve.
+- Shared interfaces live in `CLAUDE.md`. Change them only in the same commit, and tell the team.
 
 ## Security notes
 
-- `data/` is git-ignored because it holds generated papers, centre private keys and trustee shares. Never commit it or paste it anywhere.
-- All demo data is synthetic or from a public dataset. No real candidate data.
+- `backend/data/` and `backend/keystore/` are git-ignored. They hold sealed papers, centre secrets and trustee shares. Never commit them or paste them anywhere.
+- All demo data is synthetic. No real candidate or Aadhaar data.
 
-## Tools declared (brochure rule 4)
+## Tools declared
 
-- Python 3.13 and the libraries in `requirements.txt`, including Streamlit, numpy, pandas, scikit-learn, rapidfuzz, cryptography, pycryptodome, argon2-cffi, plotly, qrcode, OpenCV, fpdf2 and Hugging Face `datasets`.
-- Dataset: MedMCQA (`openlifescienceai/medmcqa` on Hugging Face), or a synthetic bank.
-- AI assistance: Claude (Anthropic) helped research the problem, write `docs/BLUEPRINT.md`, and set up this repository skeleton (layout, shared formats, stubs and contract tests). Add anything else you use AI for here.
+Python, FastAPI, SQLAlchemy, cryptography, PyCryptodome, OR-Tools, scikit-learn, RapidFuzz, sentence-transformers, EasyOCR, ReportLab, qrcode, React, Vite, Tailwind CSS. AI assistance: Claude (Anthropic) helped design the system, write `CLAUDE.md`, and build M0.

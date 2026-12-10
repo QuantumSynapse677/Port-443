@@ -1,0 +1,38 @@
+# Install CPU-only PyTorch FIRST (otherwise sentence-transformers/easyocr pull the 2 GB GPU build):
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+# Then:
+#   pip install -r requirements.txt
+
+# API and data
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+sqlalchemy>=2.0
+pydantic>=2.6
+httpx>=0.27
+apscheduler>=3.10
+
+# Crypto
+cryptography>=42
+pycryptodome>=3.20
+python-jose[cryptography]>=3.3
+
+# Paper generation and fairness
+ortools>=9.8
+numpy>=1.26
+pandas>=2.1
+faker>=24
+
+# Leak tracing
+rapidfuzz>=3.6
+scikit-learn>=1.4
+sentence-transformers>=2.6
+easyocr>=1.7
+
+# Charts, QR and PDF
+matplotlib>=3.8
+qrcode[pil]>=7.4
+reportlab>=4.1
+
+# Tests
+pytest>=8.0

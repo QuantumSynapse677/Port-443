@@ -1,0 +1,322 @@
+# Ghost Paper — shared project spec
+
+Read this whole file before every task. It is the contract between all modules.
+If you must change anything in the "Interfaces", "API contracts" or "Data model" sections,
+change this file in the same commit and say so clearly in your summary.
+
+## 1. What we are building
+
+VertechX 14.0 (24-hour cybersecurity hackathon), problem statement "Ghost Paper":
+a secure, resilient and traceable examination paper system.
+
+- Every centre gets its own paper, and all papers are equally fair.
+- Papers stay locked until exam time T, even if insiders collude.
+- Offline centres unlock with a signed message of 200 bytes or less.
+- Paper assignments are committed so they cannot be changed afterwards.
+- Leaks are traced to paper, centre, seat or setter, with stated uncertainty.
+- Setters eSign every question (mock Aadhaar eSign), so a print station can prove where content came from.
+
+## 2. Fixed numbers (from the problem statement — never change these)
+
+`backend/app/core/config.py` holds these as constants:
+
+| Constant | Value |
+|---|---|
+| EXAM_ID | "VTX14-EXAM-01" |
+| N_CENTRES | 500 |
+| OFFLINE_FRACTION | 0.20 (exactly 100 offline centres) |
+| N_QUESTIONS | 3000 |
+| N_TOPICS | 10 (300 questions per topic) |
+| N_SETTERS | 40 |
+| ITEMS_PER_SETTER | 75 |
+| PAPER_SIZE | 90 |
+| PER_TOPIC | 9 |
+| MAX_PER_SETTER_IN_PAPER | 6 |
+| FAIRNESS_THETAS | (-1.0, 0.0, 1.0) |
+| MAX_SCORE_SPREAD | 0.5 |
+| N_TRUSTEES | 5 |
+| TRUSTEE_THRESHOLD | 3 |
+| MAX_OFFLINE_PAYLOAD_BYTES | 200 |
+| LEAK_MIN_Q, LEAK_MAX_Q | 20, 90 |
+| LEAK_MAX_SOURCES | 3 |
+| LEAK_MAX_EDIT_FRACTION | 0.10 (of words) |
+| LEAK_MAX_DECOY_FRACTION | 0.20 (of items) |
+
+Fairness model (1PL / Rasch): P(correct) = 1 / (1 + exp(-(theta - b))).
+Expected score of paper p at ability theta: E_p(theta) = sum over its questions of P(correct).
+Requirement: for each theta in FAIRNESS_THETAS, max_p E_p(theta) - min_p E_p(theta) <= 0.5.
+
+Our own design limits (tunable, also in config.py):
+
+| Constant | Value | Why |
+|---|---|---|
+| MAX_PAIR_SETTER_IN_PAPER | 10 | Limits two colluding setters |
+| MAX_TRIPLE_SETTER_IN_PAPER | 14 | Limits three colluding setters |
+| MAX_PAPER_OVERLAP | 12 | Questions shared by any two papers; keeps leaks traceable |
+| MAX_QUESTION_EXPOSURE | 25 | Papers any one question may appear in |
+| NUMERIC_TEMPLATE_FRACTION | 0.20 | Share of questions that are numeric templates |
+| APPROVAL_MAX_AGE_SECONDS | 3600 | Trustee approvals older than this are rejected |
+| OTP_TTL_SECONDS | 300 | Mock eSign OTP lifetime |
+| CERT_TTL_SECONDS | 900 | Mock eSign certificate lifetime |
+
+## 3. Trust assumptions (these go on a pitch slide)
+
+1. The time server is honest and never releases its private key for time T before T. It publishes the matching public key in advance, so nobody needs anything from it before T. Upgrade path: drand tlock (a decentralised beacon built on the same idea).
+2. Provisioning (paper generation and key setup) is a trusted one-time step. Paper plaintext and per-centre time keys exist briefly in memory there; they are never written to disk unencrypted.
+3. Trustees alone cannot open papers, even all 5 together with every centre, because they lack the time server's private key for T.
+4. The time server alone cannot open papers: it lacks trustee shares, centre secrets and the sealed files on centre devices.
+5. The SMS gateway is untrusted. The release bundle is signed and useless without the centre device secret.
+6. The centre device secret D_c is escrowed with the exam authority for post-exam forensics only.
+
+## 4. Architecture
+
+- `backend/` — FastAPI app on port 8000. Every module is a router under `/api`.
+- `backend/timeserver/` — a separate FastAPI app on port 8001 (a separate trust domain). Same venv.
+- `frontend/` — React + Vite + Tailwind CSS v4 on port 5173. Vite proxies `/api` to 8000.
+- Database: SQLite at `backend/data/ghost.db` via SQLAlchemy 2.x.
+- Simulated devices: setter, trustee, centre, printer and time-server "devices" are Python classes whose secrets live in
+  `backend/keystore/<role>/<id>.json` (gitignored). Secrets never go into the server database or logs.
+  The database holds public keys, ciphertext, signatures and public records only.
+
+## 5. Folder layout
+
+```
+port-443/   (repo root)
+  CLAUDE.md
+  backend/
+    app/
+      main.py                 # creates app, includes every router, SecurityViolation handler
+      core/                   # M0
+        config.py db.py models.py schemas.py crypto.py merkle.py keystore.py audit.py errors.py
+      modules/
+        bank/      generator.py esign_mock.py service.py router.py        # M1
+        papers/    generator.py fairness.py variants.py service.py router.py   # M2
+        vault/     provision.py shamir_util.py trustee_device.py release_service.py
+                   centre_device.py timeclient.py service.py router.py    # M3
+        offline/   payload.py sms_gateway.py service.py router.py         # M4
+        ledger/    service.py router.py                                   # M4
+        printing/  shuffle.py qr.py pdf.py service.py router.py           # M5
+        trace/     parse.py match.py numbers.py attribute.py seat.py ocr.py service.py router.py  # M6
+        benchmark/ leakgen.py service.py router.py                        # M7
+        attacks/   catalog.py service.py router.py                        # M8
+    timeserver/main.py        # M3
+    scripts/demo_setup.py     # M10
+    tests/                    # test_<module>.py per module
+    data/                     # generated files (gitignored except tests/fixtures)
+    keystore/                 # simulated device secrets (gitignored)
+  frontend/                   # M9
+    src/api/client.js src/mocks/ src/pages/ src/components/
+```
+
+## 6. Lock design (how a paper is sealed and opened)
+
+For each centre c:
+
+- D_c: 16-byte centre device secret, plus a device Ed25519 key pair. Secret in `keystore/centre/<c>.json`; public key in the DB.
+- S_c: 16-byte secret, split with Shamir 3-of-5 (PyCryptodome `Crypto.Protocol.SecretSharing.Shamir`, indices 1..5).
+  Each share is wrapped at provisioning: w_cj = s_cj XOR HKDF(D_c, info=f"wrap|{exam}|{c}|{j}")[:16].
+  Trustee j stores w_cj for every centre in `keystore/trustee/<j>.json`. Raw S_c and raw shares are discarded.
+- Time key pair: for each (exam, T) the time server holds an X25519 key pair. `pk_T` is public from the start; `sk_T` (32 bytes) is returned only when now >= T.
+- TK_c: a random 16-byte time key per centre, sealed to the future at provisioning:
+  time_ct_c = AES-GCM(HKDF(X25519(eph_priv, pk_T), info=f"time|{exam}|{c}"), TK_c), stored with eph_pub on the centre device.
+  Opening it needs `sk_T`, so it cannot be opened before T. The provisioner discards TK_c.
+- K_c = HKDF(S_c || TK_c || D_c, info=f"paper|{exam}|{c}", length=32).
+- Paper ciphertext = AES-256-GCM(K_c, canonical_json(paper), aad=f"{exam}|{c}|{paper_id}").
+- Before the exam each simulated centre device holds, in `keystore/centre/<c>.json`: D_c, its device key pair, the paper
+  ciphertext and nonce, eph_pub, time_ct_c, pk_T, the release service's public key and its last-seen counter.
+  The DB keeps a copy of the paper ciphertext and manifest for the print station.
+- Manifest = system Ed25519 signature over sha256(ciphertext) || exam || c || paper_id. The print station checks it.
+
+Release bundle — identical for online and offline centres, 158 bytes, big-endian:
+
+| Field | Bytes |
+|---|---|
+| version (u8, = 1) | 1 |
+| exam_no (u32) | 4 |
+| centre_id (u16) | 2 |
+| counter (u32, strictly increasing per centre) | 4 |
+| 3 x (trustee_index u8 + wrapped share 16) | 51 |
+| sk_T (time server private key for T) | 32 |
+| Ed25519 signature by the release service over all bytes above | 64 |
+| **Total** | **158** (limit 200) |
+
+Centre device checks, in order: signature (BAD_SIGNATURE), exam and centre match (WRONG_TARGET),
+counter greater than last seen (REPLAY), sk_T matches the pk_T stored on the device (BAD_CREDENTIAL),
+then opens TK_c, unwraps shares with D_c, combines S_c, derives K_c, decrypts (DECRYPT_FAILED on failure).
+Online centres fetch the bundle over HTTPS after a challenge-response signed with the device key (BAD_CREDENTIAL).
+Offline centres receive the same bytes from the mock SMS gateway.
+
+## 7. Data model (SQLAlchemy, `core/models.py`)
+
+- `setters(id, name, vid_token, created_at)` — never store an Aadhaar number; `vid_token` is a random token.
+- `esign_certs(id, setter_id, pub, issued_at, expires_at, issuer_sig)`
+- `questions(id, topic, setter_id, text, options_json, answer_index, difficulty_b, is_template, template_json, content_hash, signature, cert_id, signed_at, status)`
+- `centres(id, name, lat, lon, online, device_pub, status)` — status: `sealed` | `released` | `opened`
+- `papers(id, exam_id, seed_commitment, created_at)` — no question list here
+- `sealed_papers(centre_id, paper_id, nonce, ciphertext, manifest_sig)`
+- `trustees(id, name, pub)`
+- `approvals(id, exam_id, trustee_id, nonce, issued_at, payload, signature, accepted)`
+- `release_counters(centre_id, last_counter)` — server side; the centre device keeps its own last-seen counter
+- `sms_messages(id, centre_id, payload, bytes, sent_at)`
+- `ledger(exam_id, root, signature, committed_at)` and `ledger_leaves(centre_id, paper_id, salt, leaf_hash, leaf_index)`
+- `copies(copy_id, centre_id, seat_no, created_at)` and `receipts(id, printer_id, copy_ids_json, signature, created_at)`
+- `audit_log(seq, ts, actor, action, outcome, detail_json, prev_hash, hash)`
+
+Every datetime column is naive UTC. Create them only with `core.models.utcnow()` and compare against `utcnow()`.
+
+Forensic index (which questions are in which paper, and the centre-to-paper map) is written by M2 to
+`data/forensic_index.bin`, encrypted with the system forensic key. Read it only through `papers.service.forensic_index()`.
+
+## 8. Python interfaces (import these; do not reimplement)
+
+### core (M0)
+- `core.config` — constants above, `DEMO_MODE` (env, default true), paths.
+- `core.db` — `engine`, `SessionLocal`, `get_db()` FastAPI dependency, `init_db()`.
+- `core.crypto` — `rand_bytes(n)`, `new_ed25519() -> (priv: bytes, pub: bytes)`, `sign(priv, msg) -> bytes`,
+  `new_x25519() -> (priv: bytes, pub: bytes)`, `x25519_pub(priv) -> bytes`, `x25519_shared(priv, pub) -> bytes`,
+  `ed25519_pub(priv) -> bytes`, `verify(pub, msg, sig) -> bool` (never raises), `aead_encrypt(key, plaintext, aad) -> (nonce, ct)`,
+  `aead_decrypt(key, nonce, ct, aad) -> bytes` (raises DECRYPT_FAILED), `hkdf(ikm, info: str, length=32)`,
+  `hmac256(key, msg)`, `sha256(data)`, `canonical_json(obj) -> bytes` (sorted keys, no spaces, UTF-8; bytes become base64,
+  datetimes ISO 8601), `b64e`, `b64d`. AAD, messages and info labels accept str or bytes.
+- `core.merkle` — `build(leaves: list[bytes]) -> MerkleTree` (`.root`, `.size`), `proof(tree, i) -> list[tuple[bytes, bool]]`
+  (each item is `(sibling_hash, sibling_is_left)`), `verify(leaf, proof, root) -> bool`, `leaf_hash`, `node_hash`.
+  Leaf hash = sha256(0x00 || leaf), node = sha256(0x01 || left || right). An odd node is promoted, not duplicated.
+- `core.keystore` — `save(role, id, data: dict)`, `load(role, id) -> dict`, `exists(role, id)`, `path(role, id)`.
+  bytes values round-trip automatically. Ids may use letters, digits, `_` and `-` only.
+- `core.models.utcnow()` — the only way to create datetimes for the DB (naive UTC).
+- `core.audit` — `log(actor, action, outcome, detail: dict) -> int` (seq), `record_violation(actor, action, exc) -> int`
+  (audits a SecurityViolation once and stores the seq on `exc.audit_seq`), `recent(limit)`, `verify_chain() -> bool`,
+  `chain_status() -> dict`. Code called outside HTTP (for example by the attack console) should call `record_violation`
+  before raising; the API handler then does not log it a second time.
+- `core.errors` — `SecurityViolation(code, reason, detail=None)`. Codes:
+  BAD_SIGNATURE, UNSIGNED_CONTENT, CERT_EXPIRED, BAD_OTP, TOO_EARLY, INSUFFICIENT_APPROVALS, NONCE_REUSED,
+  STALE_APPROVAL, UNKNOWN_TRUSTEE, BAD_CREDENTIAL, REPLAY, WRONG_TARGET, PAYLOAD_TOO_LARGE, DECRYPT_FAILED,
+  LEDGER_MISMATCH, MANIFEST_MISMATCH, UNKNOWN_COPY, DUPLICATE_COPY.
+  `main.py` handler returns HTTP 403 `{"blocked": true, "code", "reason", "detail"}` and writes an audit entry (outcome "blocked").
+
+### modules
+- `bank.generator.generate(seed: int) -> list[dict]` (writes `data/bank.json`)
+- `bank.service` — `load_bank()`, `get_question(qid)`, `render_question(qid, centre_id) -> dict` (applies numeric variant)
+- `bank.esign_mock` — `request_otp(setter_id) -> dict`, `sign_with_otp(txn_id, otp, doc_hash) -> dict`, `verify_question_signature(q) -> None` (raises)
+- `papers.service` — `generate_all(seed: bytes) -> dict` (report), `fairness_report() -> dict`, `forensic_index() -> dict`
+  (`{"papers": {paper_id: [qid,...]}, "assignment": {centre_id: paper_id}}`), `variant_values(centre_id, qid) -> dict`
+- `vault.service` — `provision(T_iso) -> dict`, `release_status() -> dict`, `verify_manifest(centre_id) -> None` (raises MANIFEST_MISMATCH),
+  `forensic_key(centre_id) -> bytes` (K_c, only after T, for post-exam forensics)
+- `vault.trustee_device.TrusteeDevice(j).approve(exam_id) -> dict`
+- `vault.release_service` — `submit_approval(payload: dict, signature: bytes)`, `build_bundle(centre_id) -> bytes`
+- `vault.centre_device.CentreDevice(c)` — `answer_challenge(nonce) -> bytes`, `open_bundle(bundle: bytes) -> dict` (paper)
+- `offline.payload` — `encode(fields) -> bytes`, `decode(b: bytes) -> dict`
+- `offline.service` — `dispatch_sms() -> dict`, `inbox(centre_id) -> list`
+- `ledger.service` — `commit() -> dict`, `proof(centre_id) -> dict`, `verify(proof_obj) -> bool`
+- `printing.service` — `verify_before_print(centre_id) -> dict`, `make_copies(centre_id, seats) -> list[str]`,
+  `seat_order(centre_id, seat_no) -> list[str]`, `render_pdf(copy_id) -> bytes`, `verify_qr(qr: str) -> dict`, `sign_receipt(printer_id, copy_ids) -> dict`
+- `trace.service` — `trace_text(text) -> dict` (TraceResult), `trace_image(image_bytes) -> dict`
+- `benchmark.service` — `run(n=1000, seed=7) -> dict` (writes `data/benchmark_results.json`)
+- `attacks.service` — `list_attacks() -> list`, `run_attack(attack_id) -> dict` (AttackResult)
+
+## 9. API contracts (all JSON, prefix /api)
+
+Blocked responses always: 403 `{"blocked": true, "code", "reason", "detail"}`.
+
+Core
+- `GET /api/health` → `{"ok": true, "modules": [names of loaded module routers]}`
+- `GET /api/audit?limit=50` → `[{"seq","ts","actor","action","outcome","detail","hash"}]` (newest first)
+- `GET /api/audit/verify` → `{"valid": bool, "entries": int, "first_bad_seq": int | null}`
+
+Module routers: each module puts a FastAPI `router = APIRouter(prefix="/api", tags=["<module>"])` in
+`app/modules/<name>/router.py`. `main.py` loads every router it finds, so you do not edit `main.py` to register yours.
+
+M1 bank and eSign
+- `POST /api/bank/seed` `{"seed": 7}` → `{"questions": 3000, "setters": 40, "templates": int}`
+- `GET /api/bank/questions?topic=&setter=&limit=20&offset=0` → `{"items": [...], "total": int}`
+- `POST /api/esign/otp` `{"setter_id"}` → `{"txn_id", "expires_at", "demo_otp"}` (demo_otp only in DEMO_MODE)
+- `POST /api/esign/sign` `{"txn_id", "otp", "doc_hash"}` → `{"signature", "cert": {"cert_id","setter_id","pub","issued_at","expires_at","issuer_sig"}}`
+- `POST /api/questions/submit` `{"question": {...}, "signature", "cert_id"}` → `{"question_id", "status": "accepted"}`
+
+M2 papers
+- `POST /api/papers/generate` `{}` → `{"papers": 500, "seed_commitment", "fairness": {"-1.0": {"min","max","spread"}, ...}, "max_overlap", "max_setter_in_paper", "max_pair", "max_triple", "exposure": {"min","max"}, "seconds"}`
+- `GET /api/papers/fairness` → `{"thetas": [...], "spread": {...}, "curves": [{"paper_id", "points": [{"theta","expected"}]}]}` (20 sample papers, theta -3..3)
+
+M3 vault and release
+- `POST /api/vault/provision` `{"exam_time_iso"}` → `{"sealed": 500, "T"}`
+- `GET /api/release/status` → `{"exam_id","T","now","approvals","threshold","time_key_available","released","opened"}`
+- `POST /api/trustees/{j}/approve` → `{"accepted": true, "approvals": int}` (simulated trustee device signs)
+- `POST /api/trustees/approve-raw` `{"payload": {...}, "signature_b64"}` → same (used by the attack console)
+- `GET /api/centres/{c}/challenge` → `{"nonce_b64"}`
+- `POST /api/centres/{c}/fetch` `{"nonce_b64", "signature_b64"}` → `{"bundle_b64", "bytes"}`
+- `POST /api/centres/{c}/open` `{"bundle_b64"}` → `{"paper": {...}}`
+- `GET /api/dashboard/centres` → `[{"id","name","lat","lon","online","status"}]`
+- Time server (port 8001): `GET /time/now`, `GET /time/pubkey?exam_id=&T=` → `{"pk_b64","sig_b64"}` (any time),
+  `GET /time/key?exam_id=&T=` → 403 TOO_EARLY before T, else `{"sk_b64","sig_b64"}`,
+  `POST /time/admin/schedule` `{"exam_id","T"}` (DEMO_MODE only). Responses are signed with the time server's Ed25519 key.
+
+M4 offline and ledger
+- `POST /api/offline/dispatch` → `{"sent": 100, "max_bytes": 158}`
+- `GET /api/offline/inbox/{c}` → `[{"id","received_at","payload_b64","bytes"}]`
+- `POST /api/offline/{c}/open-sms` `{"payload_b64"}` → `{"paper": {...}}`
+- `POST /api/ledger/commit` → `{"root","signature","committed_at","leaves": 500}`
+- `GET /api/ledger/proof/{c}` → `{"centre_id","paper_id","salt","leaf_index","proof","root","signature"}`
+- `POST /api/ledger/verify` `{proof object}` → `{"valid": bool}`
+
+M5 printing and QR
+- `GET /api/print/{c}/verify` → `{"manifest_ok","ledger_ok","esign_ok","questions_checked"}`
+- `POST /api/print/{c}/copies` `{"seats": 30}` → `{"copy_ids": [...]}`
+- `GET /api/print/copy/{copy_id}.pdf` → PDF bytes
+- `POST /api/print/receipt` `{"printer_id","copy_ids"}` → `{"receipt_id","signature"}`
+- `POST /api/scan/verify` `{"qr"}` → `{"status": "GENUINE"|"TAMPERED"|"UNKNOWN"|"DUPLICATE", "copy_id","centre_id","seat_no","page"}`
+
+M6 trace
+- `POST /api/trace/text` `{"text"}` → TraceResult
+- `POST /api/trace/image` multipart `file` → `{"ocr_text", "result": TraceResult}`
+
+M7 benchmark
+- `POST /api/benchmark/run` `{"n": 1000, "seed": 7}` → metrics
+- `GET /api/benchmark/results` → metrics
+
+M8 attacks
+- `GET /api/attacks` → `[{"id","title","description","expected_code"}]`
+- `POST /api/attacks/{id}/run` → AttackResult
+
+### TraceResult
+```json
+{
+  "verdict": "SINGLE_SOURCE | MIXED_SOURCE | SETTER_MEMORY | FABRICATED | INCONCLUSIVE",
+  "confidence": 0.0,
+  "n_items": 0, "n_matched": 0, "n_unmatched": 0, "decoy_estimate": 0.0,
+  "matches": [{"leak_index": 0, "question_id": "Q0001", "score": 0.0, "method": "tfidf|fuzzy|embedding", "numbers": [], "numeric_centres": []}],
+  "hypotheses": [{"papers": ["P0001"], "centres": [1], "log_score": 0.0, "confidence": 0.0, "explained": 0}],
+  "setter_suspects": [{"setter_id": "S01", "share": 0.0}],
+  "seat_hint": {"centre_id": 1, "seat_no": 4, "kendall_tau": 0.0},
+  "evidence": ["plain-English evidence lines"],
+  "uncertainty_note": "This is evidence, not proof. ..."
+}
+```
+`seat_hint` may be null.
+
+### AttackResult
+```json
+{"attack_id": "full_collusion_before_T", "title": "", "blocked": true, "code": "TOO_EARLY",
+ "reason": "", "check": "vault.release_service.build_bundle", "audit_seq": 0, "duration_ms": 0}
+```
+
+## 10. Rules for every Claude Code session
+
+1. Plan first: show the files, functions and tests you will write, then wait for approval.
+2. Edit only your module's folder and its tests. Routers load automatically (section 9), so `main.py` needs no change.
+   Tests run with temporary data and keystore folders set up in `tests/conftest.py`; reuse its `clean_audit` fixture.
+3. Security randomness only from `secrets` / `core.crypto.rand_bytes`. Synthetic data and benchmarks may use `numpy.random.default_rng(seed)`.
+4. Every security check raises `SecurityViolation` with a code from the list and is audited. Never return a hard-coded "blocked" message.
+5. No hard-coded demo results anywhere. Every number shown comes from running code.
+6. Never write secrets, shares, keys or OTPs to the DB or logs (the OTP may appear in API responses only in DEMO_MODE).
+7. Tests in `backend/tests/test_<module>.py`. Every security check has a pass test and a fail test. Run `pytest -q` before saying you are done.
+8. Python 3.12, type hints, Pydantic v2 schemas, functions under about 40 lines.
+9. The full scale (500 centres, 3,000 questions) must run on a laptop CPU. State how long your step takes.
+10. At the end, print a short summary: what was built, how to run it, test results, any contract change.
+
+## 11. Commands (Windows)
+
+- Backend: `cd backend`, `venv\Scripts\activate`, `uvicorn app.main:app --reload --port 8000`
+- Time server: from `backend/`, `uvicorn timeserver.main:app --port 8001`
+- Frontend: `cd frontend`, `npm run dev`
+- Seed the whole demo: from `backend/`, `python -m scripts.demo_setup`
+- Tests: from `backend/`, `pytest -q`

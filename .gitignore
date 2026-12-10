@@ -1,12 +1,27 @@
 # Python
+venv/
 .venv/
 __pycache__/
 *.pyc
 .pytest_cache/
 
-# Generated papers, packages, ledger, centre keys and trustee shares. Never commit.
-data/
-*.glk
+# Node
+node_modules/
+frontend/dist/
 
-# Streamlit secrets
-.streamlit/secrets.toml
+# Generated data: database, sealed papers, forensic index, benchmark results, model caches.
+# Never commit these.
+backend/data/*
+!backend/data/.gitkeep
+
+# Simulated device secrets (centre keys, trustee shares, system keys). Never commit.
+backend/keystore/*
+!backend/keystore/.gitkeep
+
+# Tunnels, editors, OS
+.ngrok/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.env
