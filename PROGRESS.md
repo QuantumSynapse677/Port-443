@@ -24,7 +24,7 @@ after that, only fixes and demo prep.
 | M0 | Core foundation: config, crypto, Merkle, keystore, audit log, DB, API shell | Person A | Done |
 | M1 | Question bank + setter eSign | Person B | Done |
 | M2 | Paper generation, fairness, numerical fingerprints | Person B | Done |
-| M3 | Vault, trustees, time lock, time server | Person A | To do |
+| M3 | Vault, trustees, time lock, time server | Person A | Done |
 | M4 | Offline SMS release + assignment ledger | Person A | To do |
 | M5 | Print station, seat copies, QR | Person B | To do |
 | M6 | Leak tracer + OCR | Person C | To do |
@@ -67,3 +67,21 @@ after that, only fixes and demo prep.
 - For M3: seal `build_paper_json(centre_id)`; once sealed_papers has rows, `generate_all` refuses (409) unless force in DEMO_MODE.
 - For M4/M6: the assignment is in `forensic_index()["assignment"]`; template numbers per centre in `["variants"]`.
 - Added `bank.service.reload_bank()` (M1 interface addition) and moved the bank generator's sklearn/faker imports inside functions.
+
+### M3 vault, trustees and time lock
+- A paper opens only when 3 of 5 trustees approve (people), the centre device's D_c is present (place) and the time
+  server has released sk_T (time). Even all 5 trustees plus every centre get TOO_EARLY before T (tested).
+- Full scale on the team laptop: provisioning all 500 centres takes 14-19 s (limit 60 s).
+- Tests: 6 in `test_timeserver.py`, 15 in `test_vault.py` (1 slow); full suite 75 passed in 73 s.
+- In other modules' tests: `bank.service.ensure_seeded(7)`, `papers.service.ensure_generated(bytes(32))`, then
+  `vault.service.ensure_provisioned()`, or provision a throwaway exam id with `centre_ids=[...]` so the main exam is untouched.
+- Deviations: counters for non-main exams live in keystore system/counters_<exam_id> (release_counters has no exam column);
+  build_bundle returns 409 for an unknown exam or a centre outside it. Challenges and OTPs are in memory, so a restart drops them.
+- Manual demo (two terminals, from backend/):
+  1. `venv/Scripts/python.exe -m uvicorn timeserver.main:app --port 8001`
+  2. `venv/Scripts/python.exe -m uvicorn app.main:app --port 8000`
+  3. `curl -X POST localhost:8000/api/bank/seed -H "Content-Type: application/json" -d "{\"seed\":7}"`
+  4. `curl -X POST localhost:8000/api/papers/generate -H "Content-Type: application/json" -d "{}"`
+  5. `curl -X POST localhost:8000/api/vault/provision -H "Content-Type: application/json" -d "{\"minutes_from_now\":2}"`
+  6. `curl -X POST localhost:8000/api/trustees/1/approve` (then 2 and 3)
+  7. Before T: `curl -X POST localhost:8000/api/centres/1/release-and-open` -> 403 TOO_EARLY. After T: the paper (90 questions).
