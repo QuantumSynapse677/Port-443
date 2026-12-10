@@ -1,0 +1,55 @@
+# Progress
+
+## Working rules (every module)
+
+1. Start from an up-to-date `main` and create a branch `feat/m<number>-<name>`, for example `feat/m1-bank`.
+2. Show the plan first (files, functions, tests) and wait for approval before writing code.
+3. Build only that module, in its own folder plus its tests. Never rewrite another module's files. If a shared
+   interface in `CLAUDE.md` must change, say so first, then update `CLAUDE.md` in the same commit.
+4. Run the module's tests and the full suite (`venv\Scripts\python.exe -m pytest` from `backend/`) before calling
+   it done. Never weaken or delete a test to make it pass; fix the code.
+5. When all tests pass: commit with a clear message, merge into `main`, push, and delete the feature branch.
+6. End each module with a short summary: what was built, test results, how long the full-scale run takes,
+   and any change to `CLAUDE.md`.
+7. Keep secrets (`keystore/`, `data/`) out of git, never print keys, shares or OTPs, and never hard-code results.
+8. If something fails twice, stop and explain the problem instead of trying random fixes.
+
+Build order: M1, M2, M3, M4, M6, M5, M8, M9, M7, M10. Feature work stops 6 hours before the deadline;
+after that, only fixes and demo prep.
+
+## Status
+
+| Module | What | Owner | Status |
+|---|---|---|---|
+| M0 | Core foundation: config, crypto, Merkle, keystore, audit log, DB, API shell | Person A | Done |
+| M1 | Question bank + setter eSign | Person B | Done |
+| M2 | Paper generation, fairness, numerical fingerprints | Person B | To do |
+| M3 | Vault, trustees, time lock, time server | Person A | To do |
+| M4 | Offline SMS release + assignment ledger | Person A | To do |
+| M5 | Print station, seat copies, QR | Person B | To do |
+| M6 | Leak tracer + OCR | Person C | To do |
+| M7 | Accuracy benchmark | Person C | To do |
+| M8 | Attack console | Person D | To do |
+| M9 | React frontend | Person D | To do |
+| M10 | Integration + demo | Everyone | To do |
+
+## Notes
+
+### M0 core
+- 22 tests in `backend/tests/test_core.py`. `GET /api/health` lists the module routers that loaded.
+- Environment on the team laptop: Python 3.13 in `backend/venv` (3.12 is not installed); write code that also runs on 3.12.
+
+### M1 question bank and setter eSign
+- Seed: `POST /api/bank/seed {"seed": 7}`; in other modules' tests call `bank.service.ensure_seeded(7)` once.
+- Full scale on the team laptop: generating 3,000 questions takes about 2.4 s (6 de-duplication rounds,
+  max TF-IDF cosine 0.8485); seeding plus eSigning every question takes about 3.5 s.
+- Tests: 20 in `backend/tests/test_bank.py`; full suite 42 passed.
+- Content: 10 topics x 20 concepts x 4-6 facts in `topics.py`. Each fact is written to be false for every concept
+  outside its family, because other concepts' facts become wrong options. 30 numeric template kinds in `templates.py`,
+  each with at least 31 value combinations, clean answers and computed wrong answers.
+- Security: OTPs exist only as hashes in memory; each eSign session uses a fresh key that is never saved;
+  the only stored private key is the mock ESP issuer key (`keystore/system/esp.json`).
+- Gotcha fixed: SQLite stores -0.0 as 0, which changed the signed content hash; difficulties are normalised to 0.0.
+- For M2: take questions from `load_bank()`, and provide `papers.service.variant_values(centre_id, qid)` returning
+  values chosen from `template["params"]` (empty dict for non-templates). `render_question` picks it up automatically.
+- For M5: verify a paper's questions with `verify_question_signature(q, cert_cache)` on `load_bank()` dicts.

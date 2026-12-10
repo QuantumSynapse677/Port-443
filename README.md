@@ -8,19 +8,7 @@ The full spec, numbers and contracts are in [CLAUDE.md](CLAUDE.md). Read it befo
 
 ## Status
 
-| Module | What | Owner | Status |
-|---|---|---|---|
-| M0 | Core foundation: config, crypto, Merkle, keystore, audit log, DB, API shell | Person A | Done |
-| M1 | Question bank + setter eSign | Person B | To do |
-| M2 | Paper generation, fairness, numerical fingerprints | Person B | To do |
-| M3 | Vault, trustees, time lock, time server | Person A | To do |
-| M4 | Offline SMS release + assignment ledger | Person A | To do |
-| M5 | Print station, seat copies, QR | Person B | To do |
-| M6 | Leak tracer + OCR | Person C | To do |
-| M7 | Accuracy benchmark | Person C | To do |
-| M8 | Attack console | Person D | To do |
-| M9 | React frontend | Person D | To do |
-| M10 | Integration + demo | Everyone | To do |
+Module status, working rules and notes for each module are in [PROGRESS.md](PROGRESS.md).
 
 ## Setup (Windows PowerShell)
 
@@ -61,4 +49,4 @@ pytest
 
 ## Tools declared
 
-Python, FastAPI, SQLAlchemy, cryptography, PyCryptodome, OR-Tools, scikit-learn, RapidFuzz, sentence-transformers, EasyOCR, ReportLab, qrcode, React, Vite, Tailwind CSS. AI assistance: Claude (Anthropic) helped design the system, write `CLAUDE.md`, and build M0.
+Python, FastAPI, SQLAlchemy, cryptography, PyCryptodome, OR-Tools, scikit-learn, RapidFuzz, sentence-transformers, EasyOCR, ReportLab, qrcode, React, Vite, Tailwind CSS. AI assistance: Claude (Anthropic) helped design the system, write `CLAUDE.md`, and build M0 and M1.

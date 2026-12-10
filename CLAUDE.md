@@ -195,9 +195,22 @@ Forensic index (which questions are in which paper, and the centre-to-paper map)
   `main.py` handler returns HTTP 403 `{"blocked": true, "code", "reason", "detail"}` and writes an audit entry (outcome "blocked").
 
 ### modules
-- `bank.generator.generate(seed: int) -> list[dict]` (writes `data/bank.json`)
-- `bank.service` — `load_bank()`, `get_question(qid)`, `render_question(qid, centre_id) -> dict` (applies numeric variant)
-- `bank.esign_mock` — `request_otp(setter_id) -> dict`, `sign_with_otp(txn_id, otp, doc_hash) -> dict`, `verify_question_signature(q) -> None` (raises)
+- `bank.generator.generate(seed: int = 7) -> list[dict]` — writes `data/bank.json` (byte-identical per seed; list sorted by id with
+  keys id, topic, topic_name, setter_id, text, options, answer_index, difficulty_b, is_template, template) and
+  `data/bank_meta.json` (max_cosine, rounds, seconds, setters). `template` is null or
+  `{kind, frame, context, params: {name: [values]}, defaults: {name: value}}`.
+- `bank.service` — `seed_bank(seed=7, reset=False) -> dict` (idempotent; reset only in DEMO_MODE), `ensure_seeded(seed=7)`
+  (call this in other modules' tests), `load_bank() -> list[dict]` (accepted questions in the bank.json shape plus `status`,
+  `content_hash` (hex), `signature_b64`, `cert_id`, `signed_at`; cached), `get_question(qid) -> dict` (KeyError if unknown),
+  `render_with_values(q, values) -> {qid, topic, text, options}` (no answer; values must be allowed by the template),
+  `render_question(qid, centre_id) -> dict` (uses `papers.service.variant_values`, defaults while M2 is missing)
+- `bank.esign_mock` — `content_hash(q) -> str` = sha256 hex of canonical_json of
+  {setter_id, topic, text, options, answer_index, difficulty_b, template} (binds the setter id);
+  `request_otp(setter_id) -> {txn_id, expires_at, demo_otp}`; `sign_with_otp(txn_id, otp, doc_hash) -> {signature_b64, signed_at, cert}`;
+  `sign_batch_with_otp(txn_id, otp, doc_hashes) -> {signatures: [{doc_hash, signature_b64, signed_at}], cert}`;
+  `verify_question_signature(q, cert_cache=None) -> None` (raises UNSIGNED_CONTENT, BAD_SIGNATURE or CERT_EXPIRED and audits it;
+  accepts a Question row or a `load_bank()` dict; pass one dict as `cert_cache` when verifying a batch).
+  The signature is Ed25519 over canonical_json({doc_hash, signed_at, cert_id}) with a one-time key certified by the mock ESP.
 - `papers.service` — `generate_all(seed: bytes) -> dict` (report), `fairness_report() -> dict`, `forensic_index() -> dict`
   (`{"papers": {paper_id: [qid,...]}, "assignment": {centre_id: paper_id}}`), `variant_values(centre_id, qid) -> dict`
 - `vault.service` — `provision(T_iso) -> dict`, `release_status() -> dict`, `verify_manifest(centre_id) -> None` (raises MANIFEST_MISMATCH),
@@ -227,11 +240,20 @@ Module routers: each module puts a FastAPI `router = APIRouter(prefix="/api", ta
 `app/modules/<name>/router.py`. `main.py` loads every router it finds, so you do not edit `main.py` to register yours.
 
 M1 bank and eSign
-- `POST /api/bank/seed` `{"seed": 7}` → `{"questions": 3000, "setters": 40, "templates": int}`
-- `GET /api/bank/questions?topic=&setter=&limit=20&offset=0` → `{"items": [...], "total": int}`
-- `POST /api/esign/otp` `{"setter_id"}` → `{"txn_id", "expires_at", "demo_otp"}` (demo_otp only in DEMO_MODE)
-- `POST /api/esign/sign` `{"txn_id", "otp", "doc_hash"}` → `{"signature", "cert": {"cert_id","setter_id","pub","issued_at","expires_at","issuer_sig"}}`
-- `POST /api/questions/submit` `{"question": {...}, "signature", "cert_id"}` → `{"question_id", "status": "accepted"}`
+- `POST /api/bank/seed` `{"seed": 7, "reset": false}` → `{"questions", "setters", "templates", "max_cosine", "seconds"}`
+- `GET /api/bank/stats` → `{"questions", "setters", "templates", "signed", "max_cosine", "per_topic": [{"topic","name","count","setters"}],
+  "per_setter": [{"setter_id","count","topics"}], "difficulty": {"mean","sd"}}`
+- `GET /api/bank/setters` → `[{"id","name","topics","vid_hint","questions"}]`
+- `GET /api/bank/questions?topic=&setter=&limit=20&offset=0` → `{"items": [{"id","topic","setter_id","difficulty_b","is_template","status","signed","preview"}], "total"}`
+  (never options or answers; preview, the first 60 characters, only in DEMO_MODE)
+- `POST /api/esign/hash` `{"question"}` → `{"doc_hash"}`
+- `POST /api/esign/otp` `{"setter_id"}` → `{"txn_id", "expires_at", "demo_otp"}` (demo_otp only in DEMO_MODE, else null)
+- `POST /api/esign/sign` `{"txn_id", "otp", "doc_hash"}` → `{"signature_b64", "signed_at", "cert": {"cert_id","setter_id","pub_b64","issued_at","expires_at","issuer","issuer_sig_b64"}}`
+- `GET /api/esign/certs/{cert_id}` → the certificate above (public data)
+- `POST /api/questions/submit` `{"question": {"setter_id","topic","text","options","answer_index","difficulty_b"}, "signature_b64", "cert_id", "signed_at"}`
+  → `{"question_id", "status": "accepted"}` (ids from Q3001)
+- `GET /api/questions/{qid}/verify` → `{"valid": true, "setter_id", "cert_id", "signed_at"}` or 403 blocked
+- All datetimes are ISO 8601 strings ending in Z.
 
 M2 papers
 - `POST /api/papers/generate` `{}` → `{"papers": 500, "seed_commitment", "fairness": {"-1.0": {"min","max","spread"}, ...}, "max_overlap", "max_setter_in_paper", "max_pair", "max_triple", "exposure": {"min","max"}, "seconds"}`
