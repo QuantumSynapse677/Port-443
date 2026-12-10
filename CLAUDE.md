@@ -293,7 +293,10 @@ Forensic index (which questions are in which paper, and the centre-to-paper map)
 - `benchmark.service` — `start(n=1000, seed=7) -> {job_id, status}` (background thread, one job at a time), `status()`, `results()`,
   `run(n, seed)` (synchronous; writes `data/benchmark_results.json`); `benchmark.leakgen.generate_suite(n, seed)`; `benchmark.metrics.*`.
   CLI: `python -m app.modules.benchmark.service --n 1000 --seed 7`
-- `attacks.service` — `list_attacks() -> list`, `run_attack(attack_id) -> dict` (AttackResult)
+- `attacks.service` — `list_attacks() -> [{id, title, description, category, expected_code}]`, `preconditions() -> {ready, missing}`,
+  `run_attack(attack_id) -> AttackResult` (sandbox copy of data and keystore, subprocess `python -m app.modules.attacks.runner <id>`
+  with GHOST_TIMESERVER_URL=inprocess, one entry in the MAIN audit log, sandbox always destroyed; a runner crash is reported as not
+  blocked), `run_all(max_workers=4) -> {results, blocked, total, control_ok, seconds}`. 13 attacks plus the control legit_release.
 
 ## 9. API contracts (all JSON, prefix /api)
 
@@ -385,8 +388,10 @@ M7 benchmark
 - `GET /api/benchmark/results` → the results JSON, or 404
 
 M8 attacks
-- `GET /api/attacks` → `[{"id","title","description","expected_code"}]`
-- `POST /api/attacks/{id}/run` → AttackResult
+- `GET /api/attacks` → `[{"id","title","description","category","expected_code"}]`
+- `GET /api/attacks/preconditions` → `{"ready", "missing"}`
+- `POST /api/attacks/{id}/run` → AttackResult (409 until the demo state is ready)
+- `POST /api/attacks/run-all` → `{"results": [AttackResult], "blocked", "total", "control_ok", "seconds"}`
 
 ### TraceResult
 ```json
@@ -407,7 +412,8 @@ M8 attacks
 ### AttackResult
 ```json
 {"attack_id": "full_collusion_before_T", "title": "", "blocked": true, "code": "TOO_EARLY",
- "reason": "", "check": "vault.release_service.build_bundle", "audit_seq": 0, "duration_ms": 0}
+ "reason": "", "check": "vault.release_service.build_bundle", "audit_seq": 0, "duration_ms": 0,
+ "steps": ["what the attack tried"]}
 ```
 
 ## 10. Rules for every Claude Code session

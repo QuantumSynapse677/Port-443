@@ -29,7 +29,7 @@ after that, only fixes and demo prep.
 | M5 | Print station, seat copies, QR | Person B | Done |
 | M6 | Leak tracer + OCR | Person C | Done |
 | M7 | Accuracy benchmark | Person C | Done |
-| M8 | Attack console | Person D | To do |
+| M8 | Attack console | Person D | Done |
 | M9 | React frontend | Person D | To do |
 | M10 | Integration + demo | Everyone | To do |
 
@@ -126,3 +126,17 @@ after that, only fixes and demo prep.
   The tracer's seat analysis reports "not available" instead of failing when the exam is not sealed or the time server is down.
 - `tests/world.py` has `open_main_exam(provision_ids, open_ids, T=None)` for M8 and M10.
 - Tests: 10 in `test_printing.py`, 1 in `test_trace_seat.py`.
+
+### M8 attack console
+- run_all on the test world: 13/13 attacks blocked by their named checks, control (legit_release) succeeds, 17.1 s with 4 workers:
+  full_collusion_before_T TOO_EARLY, two_trustees_only INSUFFICIENT_APPROVALS, forged_approval BAD_SIGNATURE,
+  replayed_approval NONCE_REUSED, stale_approval STALE_APPROVAL, sms_replay REPLAY, sms_tamper BAD_SIGNATURE,
+  wrong_centre WRONG_TARGET, ledger_tamper LEDGER_MISMATCH, unsigned_question UNSIGNED_CONTENT,
+  tampered_question BAD_SIGNATURE, ciphertext_swap MANIFEST_MISMATCH, fake_qr BAD_SIGNATURE.
+- Every attack runs in a subprocess on a sandbox copy (SQLite backup API; the keystore is hard-linked, which is safe because
+  keystore.save always writes a new file and os.replace()s it). The test proves the live ledger root, counters, sealed papers,
+  approvals, keystore file hashes and audit chain are unchanged after run_all.
+- `core.schemas.AttackResult` gained `steps: list[str]`.
+- Test hygiene fix in M0's `test_core.py`: the keystore round-trip test wrote over centre 12's real device keystore; it now
+  restores the original in a finally block (it only showed once test_attacks, which sorts first, created the centres).
+- Tests: 17 in `test_attacks.py`; full suite 136 passed (slow included) in 4.4 minutes.

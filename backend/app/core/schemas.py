@@ -92,3 +92,4 @@ class AttackResult(BaseModel):
     check: str = ""
     audit_seq: int | None = None
     duration_ms: float = 0.0
+    steps: list[str] = Field(default_factory=list)  # M8: what the attack tried
