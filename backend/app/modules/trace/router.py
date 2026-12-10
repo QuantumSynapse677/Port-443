@@ -1,6 +1,8 @@
 """M6 endpoints. The tracer reads the forensic index, so every call needs the investigator token."""
 
 import hmac
+import os
+import threading
 
 import numpy as np
 from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile
@@ -11,6 +13,22 @@ from app.core.schemas import TraceResult
 from app.modules.trace import schemas, service, settings, synth
 
 router = APIRouter(prefix="/api", tags=["trace"])
+
+
+def _warm_up() -> None:
+    """Build the tracer's index and embeddings in the background so the first trace in a demo is fast."""
+    from app.modules.trace import index
+
+    try:
+        index.tfidf()
+        index.bank_embeddings()
+        index.forensic()
+    except Exception as exc:  # noqa: BLE001 - warm-up is best effort (e.g. before papers exist)
+        print(f"trace warm-up skipped: {exc}")
+
+
+if os.getenv("GHOST_TRACE_WARMUP") == "1":
+    threading.Thread(target=_warm_up, daemon=True).start()
 
 
 def investigator(x_investigator_token: str | None = Header(None)) -> None:

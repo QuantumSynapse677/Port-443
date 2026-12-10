@@ -61,14 +61,17 @@ def _evidence(n, matched, hyps, ev, verdict) -> tuple[list[str], int]:
 def _note(verdict: str, hyps: list[dict], matched, unexplained: int) -> str:
     parts = [NOTE]
     if len(hyps) > 1:
-        parts.append(f"The strongest alternative is {_describe(hyps[1])} at {hyps[1]['confidence']:.0%} confidence.")
+        conf = hyps[1]["confidence"]
+        parts.append(f"The strongest alternative is {_describe(hyps[1])} at {'below 1%' if conf < 0.01 else f'{conf:.0%}'} confidence.")
     if verdict == "FABRICATED":
         parts.append("Few items match the bank, so the leak looks invented; a heavily reworded real leak would look similar.")
     elif verdict == "SETTER_MEMORY":
         parts.append("The setter's original numbers point to someone with access to the bank, not to a printed paper.")
     elif unexplained:
         f = index.forensic()
-        others = Counter(p for m in matched for p in f["q_papers"].get(m.qid, ()) if not hyps or p not in hyps[0]["papers"])
+        best = set(hyps[0]["papers"]) if hyps else set()
+        stray = [m for m in matched if not (f["q_papers"].get(m.qid, set()) & best)]  # items the best hypothesis leaves unexplained
+        others = Counter(p for m in stray for p in f["q_papers"].get(m.qid, ()))
         if others:
             p = others.most_common(1)[0][0]
             parts.append(f"Decoys from paper {p} could be an attempt to frame centre {f['paper_centre'][p]}.")

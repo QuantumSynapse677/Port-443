@@ -435,5 +435,6 @@ M8 attacks
 - Backend: `cd backend`, `venv\Scripts\activate`, `uvicorn app.main:app --reload --port 8000`
 - Time server: from `backend/`, `uvicorn timeserver.main:app --port 8001`
 - Frontend: `cd frontend`, `npm run dev`
-- Seed the whole demo: from `backend/`, `python -m scripts.demo_setup`
+- Seed the whole demo: from `backend/`, `python -m scripts.demo_setup` (`--minutes 5 --yes --inprocess-time`); walk the story: `python -m scripts.demo_release [--auto]`
+- Everything at once (Windows): `powershell -ExecutionPolicy Bypass -File backend/scripts/start_all.ps1`
 - Tests: from `backend/`, `pytest -q`
