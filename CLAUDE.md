@@ -271,7 +271,17 @@ Forensic index (which questions are in which paper, and the centre-to-paper map)
   trustee keystore under `ledger_roots: {exam_id: root_hex}`.
 - `printing.service` — `verify_before_print(centre_id) -> dict`, `make_copies(centre_id, seats) -> list[str]`,
   `seat_order(centre_id, seat_no) -> list[str]`, `render_pdf(copy_id) -> bytes`, `verify_qr(qr: str) -> dict`, `sign_receipt(printer_id, copy_ids) -> dict`
-- `trace.service` — `trace_text(text) -> dict` (TraceResult), `trace_image(image_bytes) -> dict`
+- `trace.service` — `trace_text(text) -> TraceResult dict`, `trace_items(items, embeddings=None) -> TraceResult dict` (items from
+  `trace.parse.parse(text)`; pass precomputed item embeddings to batch many leaks), `trace_image(image_bytes) -> {ocr_text, result}`
+  (ValueError for files over 10 MB or not PNG/JPEG). Every call is audited without the leak text.
+- `trace.index.reload()` — drop the tracer's caches after re-seeding the bank or regenerating papers.
+- `trace.synth.make_leak(kind, rng, n=None, edit=0.0, decoy=0.0, keep_order=True, ocr_noise=0.0) -> (text, truth)`; kind is single,
+  mixed2, mixed3, setter or fabricated; truth = {kind, papers, centres, setter, n, edit, decoy, order_kept, decoy_sources}.
+  Helpers: `render_question(qid, centre)`, `render_text(items)`, `invented(rng)`, `edit_words`, `add_ocr_noise`.
+- Tracer settings (env GHOST_TRACE_<NAME>, read at call time): ACCEPT_THRESHOLD (else data/trace_calibration.json, else 0.55), EPSILON,
+  NUMERIC_KAPPA, COMPLEXITY_PENALTY, TOP_SINGLE/PAIR/TRIPLE, FABRICATED_MATCH_FRACTION, MIN_CONFIDENCE, SEAT_TAU_MIN/GAP,
+  SEATS_PER_CENTRE, MIX_MIN_SHARE (0.25; each paper of a mixture must explain this share alone); GHOST_TRACE_EMBEDDINGS auto/on/off;
+  GHOST_INVESTIGATOR_TOKEN (default demo-investigator). Calibrate: `python -m app.modules.trace.calibrate --n 400 --seed 3`.
 - `benchmark.service` — `run(n=1000, seed=7) -> dict` (writes `data/benchmark_results.json`)
 - `attacks.service` — `list_attacks() -> list`, `run_attack(attack_id) -> dict` (AttackResult)
 
@@ -351,9 +361,10 @@ M5 printing and QR
 - `POST /api/print/receipt` `{"printer_id","copy_ids"}` → `{"receipt_id","signature"}`
 - `POST /api/scan/verify` `{"qr"}` → `{"status": "GENUINE"|"TAMPERED"|"UNKNOWN"|"DUPLICATE", "copy_id","centre_id","seat_no","page"}`
 
-M6 trace
+M6 trace (every call needs the header `X-Investigator-Token`, else 403 BAD_CREDENTIAL)
 - `POST /api/trace/text` `{"text"}` → TraceResult
-- `POST /api/trace/image` multipart `file` → `{"ocr_text", "result": TraceResult}`
+- `POST /api/trace/image` multipart `file` (PNG or JPEG, max 10 MB, else 400) → `{"ocr_text", "result": TraceResult}`
+- `POST /api/trace/sample` `{"kind", "seed"?}` (DEMO_MODE) → `{"text", "truth"}` (make_leak with edit 0.05, decoy 0.10)
 
 M7 benchmark
 - `POST /api/benchmark/run` `{"n": 1000, "seed": 7}` → metrics
