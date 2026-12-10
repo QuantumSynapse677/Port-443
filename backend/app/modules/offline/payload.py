@@ -41,3 +41,15 @@ def decode(bundle: bytes) -> dict:
     shares = [SHARE.unpack_from(bundle, HEAD.size + i * SHARE.size) for i in range(3)]
     return {"version": version, "exam_no": exam, "centre_id": centre, "counter": counter, "shares": shares,
             "sk_t": bundle[BODY_LEN - 32:BODY_LEN], "body": bundle[:BODY_LEN], "signature": bundle[BODY_LEN:]}
+
+
+FIELDS = [("version", 0, 1), ("exam_no", 1, 4), ("centre_id", 5, 2), ("counter", 7, 4), ("share_1", 11, 17),
+          ("share_2", 28, 17), ("share_3", 45, 17), ("sk_T", 62, 32), ("signature", 94, 64)]
+
+
+def describe(bundle: bytes) -> dict:
+    """Byte layout for display. A binary SMS carries 140 bytes alone, or 134 per part when concatenated."""
+    n = len(bundle)
+    segments = 1 if n <= 140 else -(-n // 134)
+    return {"bytes": n, "limit": config.MAX_OFFLINE_PAYLOAD_BYTES, "segments": segments,
+            "fields": [{"name": name, "offset": off, "length": ln, "hex": bundle[off:off + ln].hex()} for name, off, ln in FIELDS]}

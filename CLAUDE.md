@@ -254,9 +254,21 @@ Forensic index (which questions are in which paper, and the centre-to-paper map)
   `check_challenge(c, nonce, signature, exam_id)` (BAD_CREDENTIAL)
 - `vault.centre_device.CentreDevice(c, exam_id=EXAM_ID)` — `create(c, release_pub)`, `answer_challenge(nonce) -> bytes`,
   `open_bundle(bundle) -> dict` (BAD_SIGNATURE, WRONG_TARGET, REPLAY, BAD_CREDENTIAL, DECRYPT_FAILED, in that order), `read_paper() -> dict`
-- `offline.payload` — `encode(fields) -> bytes`, `decode(b: bytes) -> dict`
-- `offline.service` — `dispatch_sms() -> dict`, `inbox(centre_id) -> list`
-- `ledger.service` — `commit() -> dict`, `proof(centre_id) -> dict`, `verify(proof_obj) -> bool`
+- `offline.payload` — `encode(fields, release_priv) -> bytes`, `decode(bundle) -> {version, exam_no, centre_id, counter, shares, sk_t,
+  body, signature}`, `exam_no(exam_id)`, `describe(bundle) -> {bytes, limit: 200, segments, fields: [{name, offset, length, hex}]}`
+  (segments = 1 up to 140 bytes, else ceil(bytes / 134); 2 for 158)
+- `offline.sms_gateway` (mock, untrusted) — `send(centre_id, payload) -> message_id`, `inbox(centre_id)` (newest first), `get(message_id)`;
+  attacker functions for the attack console only: `tamper(message_id, byte_index, xor=0x01)`, `replay(message_id) -> new id`
+- `offline.service` — `dispatch_sms(exam_id=EXAM_ID, centre_ids=None) -> {sent, max_bytes, segments_each, centre_ids}` (default: the
+  exam's offline centres; INSUFFICIENT_APPROVALS / TOO_EARLY propagate), `open_from_sms(centre_id, message_id=None, payload_b64=None,
+  exam_id=EXAM_ID) -> {paper_id, n_questions, opened_at, paper?}` (CentreDevice.open_bundle, same checks), `qr_png(message_id) -> bytes`
+- `ledger.service` — `commit(exam_id=EXAM_ID) -> {exam_id, root_hex, signature_b64, committed_at, leaves}` (LedgerConflict -> 409 on a
+  second commit), `ensure_committed()`, `get_ledger()`, `proof(centre_id) -> {exam_id, centre_id, paper_id, salt_b64, leaf_index,
+  proof: [{sibling_hex, sibling_is_left}], root_hex, signature_b64}`, `verify(proof_obj) -> True`, `verify_centre(centre_id) -> True`
+  (rebuilds the whole tree from leaf fields; checks the sealed paper), `verify_all() -> {valid, checked, bad}` (never raises).
+  Failures raise LEDGER_MISMATCH. Leaf = canonical_json({exam_id, centre_id, paper_id, salt}); root signed over
+  b'ledger|' + exam_id + b'|' + root with keystore system/ledger; root published in data/ledger_root.json and copied into every
+  trustee keystore under `ledger_roots: {exam_id: root_hex}`.
 - `printing.service` — `verify_before_print(centre_id) -> dict`, `make_copies(centre_id, seats) -> list[str]`,
   `seat_order(centre_id, seat_no) -> list[str]`, `render_pdf(copy_id) -> bytes`, `verify_qr(qr: str) -> dict`, `sign_receipt(printer_id, copy_ids) -> dict`
 - `trace.service` — `trace_text(text) -> dict` (TraceResult), `trace_image(image_bytes) -> dict`
@@ -321,12 +333,16 @@ M3 vault and release
   `GET /time/schedule` → `[{"exam_id","T","seconds_to_T"}]`. Signatures are Ed25519 over canonical_json of the other fields.
 
 M4 offline and ledger
-- `POST /api/offline/dispatch` → `{"sent": 100, "max_bytes": 158}`
-- `GET /api/offline/inbox/{c}` → `[{"id","received_at","payload_b64","bytes"}]`
-- `POST /api/offline/{c}/open-sms` `{"payload_b64"}` → `{"paper": {...}}`
-- `POST /api/ledger/commit` → `{"root","signature","committed_at","leaves": 500}`
-- `GET /api/ledger/proof/{c}` → `{"centre_id","paper_id","salt","leaf_index","proof","root","signature"}`
-- `POST /api/ledger/verify` `{proof object}` → `{"valid": bool}`
+- `POST /api/offline/dispatch` `{"exam_id"?}` → `{"sent", "max_bytes", "segments_each", "centre_ids"}`
+- `GET /api/offline/inbox/{c}` → `[{"id","received_at","bytes","payload_b64"}]` (newest first)
+- `GET /api/offline/describe/{message_id}` → describe()
+- `GET /api/offline/qr/{message_id}.png` → image/png (the raw bundle as a QR code)
+- `POST /api/offline/{c}/open-sms` `{"message_id"}` or `{"payload_b64"}` → `{"paper_id","n_questions","opened_at","paper"?}` (paper only in DEMO_MODE)
+- `POST /api/ledger/commit` → `{"exam_id","root_hex","signature_b64","committed_at","leaves"}` (409 if already committed)
+- `GET /api/ledger` → the same plus `ledger_pub_b64`, or 404
+- `GET /api/ledger/proof/{c}` → the proof object above
+- `POST /api/ledger/verify` `{proof object}` → `{"valid": true}` or 403 LEDGER_MISMATCH
+- `GET /api/ledger/verify-all` → `{"valid","checked","bad"}`
 
 M5 printing and QR
 - `GET /api/print/{c}/verify` → `{"manifest_ok","ledger_ok","esign_ok","questions_checked"}`

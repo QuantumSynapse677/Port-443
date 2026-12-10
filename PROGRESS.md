@@ -25,7 +25,7 @@ after that, only fixes and demo prep.
 | M1 | Question bank + setter eSign | Person B | Done |
 | M2 | Paper generation, fairness, numerical fingerprints | Person B | Done |
 | M3 | Vault, trustees, time lock, time server | Person A | Done |
-| M4 | Offline SMS release + assignment ledger | Person A | To do |
+| M4 | Offline SMS release + assignment ledger | Person A | Done |
 | M5 | Print station, seat copies, QR | Person B | To do |
 | M6 | Leak tracer + OCR | Person C | To do |
 | M7 | Accuracy benchmark | Person C | To do |
@@ -85,3 +85,13 @@ after that, only fixes and demo prep.
   5. `curl -X POST localhost:8000/api/vault/provision -H "Content-Type: application/json" -d "{\"minutes_from_now\":2}"`
   6. `curl -X POST localhost:8000/api/trustees/1/approve` (then 2 and 3)
   7. Before T: `curl -X POST localhost:8000/api/centres/1/release-and-open` -> 403 TOO_EARLY. After T: the paper (90 questions).
+
+### M4 offline release and assignment ledger
+- Offline centres get the same 158-byte signed bundle (2 binary SMS segments, under the 200-byte limit) through a mock,
+  untrusted gateway and open it with exactly the online checks. Tampered, replayed, misdirected and oversized messages are refused.
+- Full scale: dispatching to the 100 offline centres takes about 2.6 s; committing the 500-leaf ledger is under a second.
+- The ledger root is signed and copied into all 5 trustee keystores, so a replaced root is caught even when re-signed with the real key.
+- Tests: 7 in `test_offline.py` (1 slow), 7 in `test_ledger.py`; full suite 89 passed in 101 s.
+- In other modules' tests: `ledger.service.ensure_committed()` after `papers.service.ensure_generated(bytes(32))`. M5 calls
+  `ledger.service.verify_centre(c)` before printing.
+- `ledger.commit()` creates the centres if needed (its leaves reference the centres table).
