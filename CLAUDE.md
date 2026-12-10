@@ -211,8 +211,19 @@ Forensic index (which questions are in which paper, and the centre-to-paper map)
   `verify_question_signature(q, cert_cache=None) -> None` (raises UNSIGNED_CONTENT, BAD_SIGNATURE or CERT_EXPIRED and audits it;
   accepts a Question row or a `load_bank()` dict; pass one dict as `cert_cache` when verifying a batch).
   The signature is Ed25519 over canonical_json({doc_hash, signed_at, cert_id}) with a one-time key certified by the mock ESP.
-- `papers.service` — `generate_all(seed: bytes) -> dict` (report), `fairness_report() -> dict`, `forensic_index() -> dict`
-  (`{"papers": {paper_id: [qid,...]}, "assignment": {centre_id: paper_id}}`), `variant_values(centre_id, qid) -> dict`
+- `papers.service` — `eligible_questions()` (accepted questions whose eSign verifies; failures excluded and audited),
+  `generate_all(seed: bytes | None = None, force=False) -> report` (refuses with HTTP 409 once papers are sealed, unless
+  force and DEMO_MODE; a fixed seed only in DEMO_MODE), `ensure_generated(seed=None)` (other modules' tests call
+  `ensure_generated(bytes(32))`), `get_report()`, `fairness_report(n_curves=20)`, `reproduce(seed_hex) -> {seed_commitment_ok, matches}`
+  (in memory only), `forensic_index() -> {exam_id, seed_commitment, papers: {pid: [qids by topic, id]}, assignment: {centre: pid},
+  variants: {qid: {centre: values}}}` (int centre keys; DECRYPT_FAILED on a wrong key), `variant_values(centre_id, qid) -> dict`
+  ({} for non-templates, KeyError if qid is not in that centre's paper), `build_paper_json(centre_id) -> {exam_id, paper_id,
+  centre_id, questions: [{qid, topic, text, options}]}` (centre's numbers, no answers, canonical order).
+  Seed: 32 random bytes; commitment = sha256(seed).hex(); seed kept in keystore system/paper_seed. Selection RNG =
+  default_rng(int(hmac256(seed, 'paper-gen')[:16])). Assignment = Fisher-Yates keyed by hmac256(seed, 'assignment'),
+  j = int(hmac256(key, f'assign|{i}')[:8]) % (i + 1); centre c gets perm[c - 1]. Same seed and bank -> identical papers and assignment.
+  Variants: combos exclude the defaults, ordered by hmac256(variant_key, f'{qid}|{combo json}'), centres by hmac256(variant_key, f'{qid}|{c}').
+- `bank.service.reload_bank()` — `load_bank()` after dropping the cache (sees direct database changes).
 - `vault.service` — `provision(T_iso) -> dict`, `release_status() -> dict`, `verify_manifest(centre_id) -> None` (raises MANIFEST_MISMATCH),
   `forensic_key(centre_id) -> bytes` (K_c, only after T, for post-exam forensics)
 - `vault.trustee_device.TrusteeDevice(j).approve(exam_id) -> dict`
@@ -256,8 +267,14 @@ M1 bank and eSign
 - All datetimes are ISO 8601 strings ending in Z.
 
 M2 papers
-- `POST /api/papers/generate` `{}` → `{"papers": 500, "seed_commitment", "fairness": {"-1.0": {"min","max","spread"}, ...}, "max_overlap", "max_setter_in_paper", "max_pair", "max_triple", "exposure": {"min","max"}, "seconds"}`
-- `GET /api/papers/fairness` → `{"thetas": [...], "spread": {...}, "curves": [{"paper_id", "points": [{"theta","expected"}]}]}` (20 sample papers, theta -3..3)
+- `POST /api/papers/generate` `{"seed_hex"?: DEMO only, "force"?: DEMO only}` → report `{"papers", "seed_commitment",
+  "fairness": {"-1.0": {"min","max","spread","target"}, "0.0": {...}, "1.0": {...}}, "max_overlap", "mean_overlap",
+  "max_setter_in_paper", "max_pair", "max_triple", "exposure": {"min","max","mean"}, "excluded_questions", "restarts",
+  "seconds", "generated_at"}` (409 once sealed)
+- `GET /api/papers/report` → the report, or 404 before generation
+- `GET /api/papers/fairness` → `{"thetas": [-1, 0, 1], "target": {...}, "spread": {...}, "band": 0.25, "curves": [{"paper_id", "points": [{"theta","expected"}]}]}`
+  (20 evenly spaced papers, theta -3 to 3 in steps of 0.25)
+- `POST /api/papers/reproduce` `{"seed_hex"}` → `{"seed_commitment_ok", "matches"}`
 
 M3 vault and release
 - `POST /api/vault/provision` `{"exam_time_iso"}` → `{"sealed": 500, "T"}`

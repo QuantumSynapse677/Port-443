@@ -126,6 +126,12 @@ def load_bank() -> list[dict]:
     return _cache["list"]
 
 
+def reload_bank() -> list[dict]:
+    """load_bank() after dropping the cache, so changes made directly in the database are seen."""
+    _clear_cache()
+    return load_bank()
+
+
 def get_question(qid: str) -> dict:
     load_bank()
     return _cache["by_id"][qid]  # KeyError for an unknown id
