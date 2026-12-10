@@ -30,7 +30,7 @@ after that, only fixes and demo prep.
 | M6 | Leak tracer + OCR | Person C | Done |
 | M7 | Accuracy benchmark | Person C | Done |
 | M8 | Attack console | Person D | Done |
-| M9 | React frontend | Person D | To do |
+| M9 | React frontend | Person D | Done |
 | M10 | Integration + demo | Everyone | To do |
 
 ## Notes
@@ -140,3 +140,15 @@ after that, only fixes and demo prep.
 - Test hygiene fix in M0's `test_core.py`: the keystore round-trip test wrote over centre 12's real device keystore; it now
   restores the original in a finally block (it only showed once test_attacks, which sorts first, created the centres).
 - Tests: 17 in `test_attacks.py`; full suite 136 passed (slow included) in 4.4 minutes.
+
+### M9 frontend
+- React 19 + Vite + Tailwind CSS v4, Recharts, Leaflet (with a plain SVG map when tiles cannot load), html5-qrcode. No web fonts or CDNs.
+- Run: backend on 8000 and time server on 8001 (see M3 notes), then `npm --prefix frontend install` once and
+  `npm --prefix frontend run dev`; open http://localhost:5173. `npm --prefix frontend run build` passes.
+- Phones (camera scanning needs HTTPS): run `ngrok http 5173` and open the https link; vite.config.js allows any host.
+- 13 pages: Dashboard, Setter eSign, Papers, Trustees, Centres, Offline SMS, Ledger, Print, Scan, Leak tracer, Benchmark,
+  Attack console, Audit log. Checked against the live API at 1366 x 768: every page renders, no console errors; the attack
+  console ran 13/13 blocked with the control passing in 14.7 s; the tracer attributed a mixed sample to both true papers.
+- Deviation: no mock-data mode. Mocks were only for building before the backend existed; it was complete, so the pages
+  call the real API directly. A blocked 403 resolves to {blocked, code, reason, detail} and renders as a BlockedCard.
+- The first trace after the API starts loads the embedding model (up to a minute); set GHOST_TRACE_WARMUP or trace once before the demo.
