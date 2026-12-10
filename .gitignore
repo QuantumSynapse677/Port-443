@@ -1,0 +1,12 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Generated papers, packages, ledger, centre keys and trustee shares. Never commit.
+data/
+*.glk
+
+# Streamlit secrets
+.streamlit/secrets.toml
