@@ -26,9 +26,9 @@ after that, only fixes and demo prep.
 | M2 | Paper generation, fairness, numerical fingerprints | Person B | Done |
 | M3 | Vault, trustees, time lock, time server | Person A | Done |
 | M4 | Offline SMS release + assignment ledger | Person A | Done |
-| M5 | Print station, seat copies, QR | Person B | To do |
+| M5 | Print station, seat copies, QR | Person B | Done |
 | M6 | Leak tracer + OCR | Person C | Done |
-| M7 | Accuracy benchmark | Person C | To do |
+| M7 | Accuracy benchmark | Person C | Done |
 | M8 | Attack console | Person D | To do |
 | M9 | React frontend | Person D | To do |
 | M10 | Integration + demo | Everyone | To do |
@@ -107,3 +107,22 @@ after that, only fixes and demo prep.
 - Deviation: MIX_MIN_SHARE 0.25. With the prompt's formula alone, 20% decoys from one other paper beat the true single paper by
   about 16 log-points (worked out on paper), so a mixture must have every paper explain 25% of the matched items on its own.
 - Every endpoint needs X-Investigator-Token (default demo-investigator). Seat hints switch on automatically once M5 exists.
+
+### M7 accuracy benchmark
+- Full run (n 1000, seed 7, embeddings on, threshold 0.81, git e3679bf): single top-1 100.0%, single top-3 100.0%,
+  mixed exact 78.4%, mixed recall 78.4%, setter accuracy 100.0%, fabricated precision 100.0% and recall 100.0%,
+  false accusation rate 0.0% (0 of 1,000), framing resistance 91.2%; trace time 53.8 s in total (mean 0.054 s, p95 0.075 s).
+- Weak spot: mixed leaks where one source gives only a few items (the leak rules allow as few as 5); MIX_MIN_SHARE 0.25
+  then treats that source as decoys. That is the trade-off that keeps false accusations at zero under framing.
+- The tracer now scales hypothesis confidences by the chance the leak is real when the verdict is FABRICATED.
+- Tests: 4 in `test_benchmark.py`. Run: `python -m app.modules.benchmark.service --n 1000 --seed 7` or POST /api/benchmark/run.
+
+### M5 print station, seat copies and QR
+- Before printing, the station proves three things: the sealed paper is the system's (manifest), it is the paper committed to
+  this centre (ledger), and all 90 questions carry a valid setter eSign and match the signed text exactly.
+- 30 per-seat PDFs (9 pages each, a signed QR per page) render in about 9.5 s; a sample is saved at data/sample_001-004.pdf.
+- Scanner statuses: GENUINE, TAMPERED (bad signature), UNKNOWN (copy never issued), DUPLICATE (page seen at another seat).
+- Seat hints in the tracer now work: a leak in seat 7's printed order is traced to centre 1, seat 7 (test_trace_seat.py).
+  The tracer's seat analysis reports "not available" instead of failing when the exam is not sealed or the time server is down.
+- `tests/world.py` has `open_main_exam(provision_ids, open_ids, T=None)` for M8 and M10.
+- Tests: 10 in `test_printing.py`, 1 in `test_trace_seat.py`.
