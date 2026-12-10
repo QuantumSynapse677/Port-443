@@ -27,7 +27,7 @@ after that, only fixes and demo prep.
 | M3 | Vault, trustees, time lock, time server | Person A | Done |
 | M4 | Offline SMS release + assignment ledger | Person A | Done |
 | M5 | Print station, seat copies, QR | Person B | To do |
-| M6 | Leak tracer + OCR | Person C | To do |
+| M6 | Leak tracer + OCR | Person C | Done |
 | M7 | Accuracy benchmark | Person C | To do |
 | M8 | Attack console | Person D | To do |
 | M9 | React frontend | Person D | To do |
@@ -95,3 +95,15 @@ after that, only fixes and demo prep.
 - In other modules' tests: `ledger.service.ensure_committed()` after `papers.service.ensure_generated(bytes(32))`. M5 calls
   `ledger.service.verify_centre(c)` before printing.
 - `ledger.commit()` creates the centres if needed (its leaves reference the centres table).
+
+### M6 leak tracer (LeakLens)
+- Accuracy in the tests: 199/200 edited bank questions matched to the right question, 0/100 invented questions accepted;
+  clean single leaks, single leaks with 10% edits and 20% decoys, 2- and 3-paper mixes, setter memory and fabricated leaks
+  all attributed correctly; numeric fingerprints separate two papers that share the same questions; a framing attempt
+  (20% real decoys from one other paper) still points only at the true paper.
+- Speed: 90-item trace 0.07 s with embeddings off, 0.82 s with embeddings on; OCR of a 1600 x 2420 px page about 53 s on CPU.
+- Calibration (embeddings on, n 400, seed 3): threshold 0.81, precision 0.985, recall 0.98, F1 0.982 (data/trace_calibration.json).
+- Tests: 15 in `test_trace.py` (2 slow, seat hint skipped until M5); full suite 103 passed, 1 skipped, in 3 minutes.
+- Deviation: MIX_MIN_SHARE 0.25. With the prompt's formula alone, 20% decoys from one other paper beat the true single paper by
+  about 16 log-points (worked out on paper), so a mixture must have every paper explain 25% of the matched items on its own.
+- Every endpoint needs X-Investigator-Token (default demo-investigator). Seat hints switch on automatically once M5 exists.
