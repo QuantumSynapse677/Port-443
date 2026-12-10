@@ -31,7 +31,7 @@ after that, only fixes and demo prep.
 | M7 | Accuracy benchmark | Person C | Done |
 | M8 | Attack console | Person D | Done |
 | M9 | React frontend | Person D | Done |
-| M10 | Integration + demo | Everyone | To do |
+| M10 | Integration + demo | Everyone | Done |
 
 ## Notes
 
@@ -152,3 +152,25 @@ after that, only fixes and demo prep.
 - Deviation: no mock-data mode. Mocks were only for building before the backend existed; it was complete, so the pages
   call the real API directly. A blocked 403 resolves to {blocked, code, reason, detail} and renders as a BlockedCard.
 - The first trace after the API starts loads the embedding model (up to a minute); set GHOST_TRACE_WARMUP or trace once before the demo.
+
+### M10 integration, demo scripts and judge pack
+- `python -m scripts.demo_setup [--minutes 5] [--yes] [--inprocess-time]` (from backend/): resets data/ and keystore/, seeds,
+  generates with a fresh secret seed, commits the ledger, seals all 500 papers, warms and calibrates the tracer. 62 s.
+- `python -m scripts.demo_release [--auto] [--inprocess-time]`: the 9-step story. Rehearsal (T 2 minutes out, in-process time
+  server): INSUFFICIENT_APPROVALS, TOO_EARLY, countdown, 400 online + 100 offline (158-byte SMS) opened, print 90/90 eSign,
+  30 copies, QR GENUINE, leak traced to centre 1 seat 4, 13/13 attacks blocked with the control passing, audit chain valid;
+  138 s including about 60 s of countdown.
+- `backend/scripts/start_all.ps1` opens API (with tracer warm-up), time server and frontend; `reset_demo.ps1` rebuilds the state.
+- `python -m scripts.judge_pack` inserts the benchmark numbers into docs/JUDGE_PACK.md; the full 1,000-leak record is kept in
+  docs/benchmark_results_n1000.json (data/ is wiped by demo_setup, so run the benchmark again from the UI if you want fresh numbers).
+- Tests: `test_contracts.py` (every CLAUDE.md endpoint exists; all 9 modules load), `test_e2e.py` (slow: the story in-process).
+- Small fixes in other modules: trace router warm-up with GHOST_TRACE_WARMUP=1 (asked for in M6); the tracer's uncertainty
+  note says "below 1%" instead of "0%" and names the framing paper from unexplained items only (it used all matched items).
+
+## Known issues
+- Mixed leaks: 78.4% recall in the benchmark. A source that contributes under 25% of the matched items is treated as decoys
+  (MIX_MIN_SHARE); this is the price of zero false accusations under framing (trace/settings.py).
+- OTP transactions and centre challenges live in memory, so an API restart drops pending ones (they are short-lived anyway).
+- The first trace after the API starts loads the embedding model (up to a minute) unless GHOST_TRACE_WARMUP=1 (start_all sets it).
+- demo_release prints its progress bar with carriage returns; piped into a file it shows one line per centre.
+- Not done: the optional fresh-clone rehearsal.
