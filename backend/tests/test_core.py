@@ -101,10 +101,17 @@ def test_merkle_leaf_cannot_pose_as_node():
 
 def test_keystore_round_trip_with_bytes():
     data = {"d_c": crypto.rand_bytes(16), "nested": {"pk": crypto.rand_bytes(32)}, "counter": 3, "ids": [1, 2]}
-    keystore.save("centre", 12, data)
-    assert keystore.exists("centre", 12)
-    assert keystore.load("centre", 12) == data
-    assert keystore.path("centre", 12).name == "12.json"
+    original = keystore.load("centre", 12) if keystore.exists("centre", 12) else None  # shared test keystore
+    try:
+        keystore.save("centre", 12, data)
+        assert keystore.exists("centre", 12)
+        assert keystore.load("centre", 12) == data
+        assert keystore.path("centre", 12).name == "12.json"
+    finally:
+        if original is None:
+            keystore.path("centre", 12).unlink(missing_ok=True)
+        else:
+            keystore.save("centre", 12, original)
 
 
 def test_keystore_rejects_unsafe_ids_and_roles():
