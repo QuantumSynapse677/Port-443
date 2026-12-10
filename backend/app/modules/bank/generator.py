@@ -8,8 +8,6 @@ import re
 import time
 
 import numpy as np
-from faker import Faker
-from sklearn.feature_extraction.text import TfidfVectorizer
 
 from app.core import config
 from app.modules.bank import templates
@@ -35,6 +33,8 @@ def normalise_stem(text: str) -> str:
 
 def find_offenders(stems: list[str]) -> tuple[set[int], float]:
     """Indices to regenerate (duplicates, or the later stem of any pair above MAX_COSINE) and the max cosine."""
+    from sklearn.feature_extraction.text import TfidfVectorizer  # heavy: imported on use
+
     norm = [normalise_stem(s) for s in stems]
     first: dict[str, int] = {}
     offenders = {i for i, s in enumerate(norm) if first.setdefault(s, i) != i}
@@ -143,6 +143,8 @@ def make_template(rng, kind: str) -> dict:
 # --- setters, slots and the whole bank ---------------------------------------
 
 def make_setters(rng) -> list[dict]:
+    from faker import Faker
+
     fake = Faker("en_IN")
     fake.seed_instance(int(rng.integers(2**31)))
     setters, names = [], set()

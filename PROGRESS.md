@@ -23,7 +23,7 @@ after that, only fixes and demo prep.
 |---|---|---|---|
 | M0 | Core foundation: config, crypto, Merkle, keystore, audit log, DB, API shell | Person A | Done |
 | M1 | Question bank + setter eSign | Person B | Done |
-| M2 | Paper generation, fairness, numerical fingerprints | Person B | To do |
+| M2 | Paper generation, fairness, numerical fingerprints | Person B | Done |
 | M3 | Vault, trustees, time lock, time server | Person A | To do |
 | M4 | Offline SMS release + assignment ledger | Person A | To do |
 | M5 | Print station, seat copies, QR | Person B | To do |
@@ -53,3 +53,17 @@ after that, only fixes and demo prep.
 - For M2: take questions from `load_bank()`, and provide `papers.service.variant_values(centre_id, qid)` returning
   values chosen from `template["params"]` (empty dict for non-templates). `render_question` picks it up automatically.
 - For M5: verify a paper's questions with `verify_question_signature(q, cert_cache)` on `load_bank()` dicts.
+
+### M2 papers and numerical fingerprints
+- Generate: `POST /api/papers/generate {}`; in other modules' tests call `bank.service.ensure_seeded(7)` then
+  `papers.service.ensure_generated(bytes(32))` (never a random seed in tests).
+- Full scale on the team laptop: 500 papers in about 1.1 s of assembly, 2.2 s end to end through the API
+  (verify 3,000 signatures, assemble, assign, variants, encrypt the index, report). 0 restarts.
+- Result with a random seed: max overlap 12, mean 2.5; setter caps 6/10/14 reached but never exceeded; exposure 12-25;
+  fairness spread at most 0.40 (limit 0.5); every paper within target +/- 0.2.
+- Tests: 12 in `backend/tests/test_papers.py` (1 marked slow); full suite 54 passed.
+- The forensic index (`data/forensic_index.bin`) is the only place paper compositions, the assignment and the variants are
+  stored; read it only through `forensic_index()`. Keys: keystore system/forensic, system/variants, system/paper_seed.
+- For M3: seal `build_paper_json(centre_id)`; once sealed_papers has rows, `generate_all` refuses (409) unless force in DEMO_MODE.
+- For M4/M6: the assignment is in `forensic_index()["assignment"]`; template numbers per centre in `["variants"]`.
+- Added `bank.service.reload_bank()` (M1 interface addition) and moved the bank generator's sklearn/faker imports inside functions.
